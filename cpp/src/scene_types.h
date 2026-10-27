@@ -51,9 +51,16 @@ inline plane operator+(const plane& a, const plane& b){
     };
 }
 
+inline float wardCost(const plane& a, const plane& b) {
+    float wa = a.size * a.size, wb = b.size * b.size;
+    glm::vec3 d = a.position - b.position;
+    return (wa * wb / glm::max(wa + wb, EPSILON_ELEMENT_UNION)) * glm::dot(d, d);
+}
+
 #define WORLD_ELEMENT_FLAG_LEAF_NODE 1
 #define WORLD_ELEMENT_FLAG_RIGHT_CHILD 2
 #define WORLD_ELEMENT_FLAG_EMPTY 4
+#define WORLD_ELEMENT_HEIGHT_PENALTY 50.0f
 
 struct world_element {
     glm::vec3 emission;
@@ -105,6 +112,10 @@ struct world_element {
     inline bool isEmpty() const {
         return flags & WORLD_ELEMENT_FLAG_EMPTY;
     }
+
+    inline bool isRightChild() const {
+        return flags & WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+    }
 };
 
 
@@ -128,6 +139,13 @@ inline world_element operator+(const world_element& a, const world_element& b){
     };
 }
 
+inline float mergeCost(const world_element& a, const world_element& b){
+    float cost = wardCost(a.surface, b.surface);
+    float heightcost = (a.treeHeight + b.treeHeight + 1); //add one, leaf nodes have height 0
+    cost +=  heightcost * heightcost * WORLD_ELEMENT_HEIGHT_PENALTY;
+    return cost;
+}
+
 struct AABB {
     glm::vec3 min;
     glm::vec3 max;
@@ -146,6 +164,7 @@ struct tree_node{
 
 #define MAX_LEAF_NODE_ELEMENTS 512
 #define TREE_NODE_COUNT (2 * MAX_LEAF_NODE_ELEMENTS - 1)
+#define MAX_TREE_DEPTH (int)std::log2(MAX_LEAF_NODE_ELEMENTS)
 
 struct world_node
 {
@@ -160,7 +179,34 @@ struct world_node
             return;
         }
 
+        uint16_t bestSibling = root;
+        float bestCost = INFINITY;
+        float ancestorCosts[MAX_TREE_DEPTH];
+        int id = root;
+        int depth = 0;
+        ancestorCosts[0] = 0.0f;
 
+        while (id > -1) {
+            const world_element& node = elements[id];
+            if (node.isEmpty()) {id += node.size(); continue;}
+            float cost = ancestorCosts[depth] + mergeCost(elements[id], element);
+            if (cost < bestCost) {
+                if (node.isLeaf()) {
+                    bestCost = cost;
+                    bestSibling = id;
+
+                    if (node.isRightChild()) {depth--;}
+                    id += node.size();
+                } else {
+                    id += node.leftChild();
+                    depth++;
+                    ancestorCosts[depth] = cost;
+                }
+            } else {
+                if (node.isRightChild()) {depth--;}
+                id += node.size();
+            }
+        }
     }
 
     void remove(int16_t id){
@@ -171,8 +217,11 @@ struct world_node
 
         int16_t parent = id + elements[id].parent();
         int16_t sibling = id + elements[id].sibling();
+        bool childSide = elements[parent].isRightChild();
         elements[parent] = elements[sibling];
         elements[parent].addChild();
+        elements[parent].flags &= 65535 ^ WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+        if (childSide) {elements[parent].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;}
     }
 
     int16_t closest(glm::vec3 pos) const{
@@ -210,8 +259,9 @@ struct world_node
 
         while(id > -1){
             const world_element& node = elements[id];
+            if (node.isEmpty()) {id += node.size(); continue;}
             float dist = glm::dot(node.surface.position - pos, node.surface.position - pos);
-            if (!node.isEmpty() && dist < (best + node.radius) * (best + node.radius)) { //check if node may contain better candidates
+            if (dist < (best + node.radius) * (best + node.radius)) { //check if node may contain better candidates
                 if (node.isLeaf()) {
                     if (dist < best * best) {best = glm::sqrt(dist); bestID = id;}
                     id += node.size(); //skip empty space after leaf
