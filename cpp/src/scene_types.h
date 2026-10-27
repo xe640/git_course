@@ -116,6 +116,31 @@ struct world_element {
     inline bool isRightChild() const {
         return flags & WORLD_ELEMENT_FLAG_RIGHT_CHILD;
     }
+
+    world_element(){
+        emission = glm::vec3(0.0f);
+        albedo = glm::vec3(0.0f);
+        surface = {};
+        radius = 0.0f;
+        treeHeight = 0;
+        flags = WORLD_ELEMENT_FLAG_EMPTY;
+    }
+
+    world_element(glm::vec3 emission, glm::vec3 albedo, plane surface){
+        this->emission = emission;
+        this->albedo = albedo;
+        this->surface = surface;
+        radius = surface.size;
+        treeHeight = 0;
+    }
+
+    world_element(glm::vec3 emission, glm::vec3 albedo, float radius, plane surface){
+        this->emission = emission;
+        this->albedo = albedo;
+        this->surface = surface;
+        this->radius = radius;
+        treeHeight = 0;
+    }
 };
 
 
