@@ -15,6 +15,12 @@ struct plane {
     glm::vec3 normal;
     float coneSize;
     glm::vec4 colour;
+
+    inline float ESS() const {
+        float area = size * size;
+        float inertia = (area * area) * (1.0f / 6.0f);
+        return inertia;
+    }
 };
 
 inline float cosAPlusB(float cosA, float cosB){
@@ -117,6 +123,10 @@ struct world_element {
         return flags & WORLD_ELEMENT_FLAG_RIGHT_CHILD;
     }
 
+    inline float ESS() const {
+        return surface.ESS();
+    }
+
     world_element(){
         emission = glm::vec3(0.0f);
         albedo = glm::vec3(0.0f);
@@ -189,7 +199,6 @@ struct tree_node{
 
 #define MAX_LEAF_NODE_ELEMENTS 512
 #define TREE_NODE_COUNT (2 * MAX_LEAF_NODE_ELEMENTS - 1)
-#define MAX_TREE_DEPTH (int)std::log2(MAX_LEAF_NODE_ELEMENTS)
 
 struct world_node
 {
@@ -206,32 +215,30 @@ struct world_node
 
         uint16_t bestSibling = root;
         float bestCost = INFINITY;
-        float ancestorCosts[MAX_TREE_DEPTH];
+        uint16_t maxHeight = elements[root].treeHeight;
+        float ancestorCosts[maxHeight + 1];
         int id = root;
-        int depth = 0;
-        ancestorCosts[0] = 0.0f;
+        ancestorCosts[maxHeight] = 0.0f;
 
         while (id > -1) {
             const world_element& node = elements[id];
             if (node.isEmpty()) {id += node.size(); continue;}
-            float cost = ancestorCosts[depth] + mergeCost(elements[id], element);
+            float cost = ancestorCosts[node.treeHeight] + mergeCost(elements[id], element);
             if (cost < bestCost) {
-                if (node.isLeaf()) {
-                    bestCost = cost;
-                    bestSibling = id;
+                if (cost + node.ESS()) { bestCost = cost; bestSibling = id; }
 
-                    if (node.isRightChild()) {depth--;}
-                    id += node.size();
-                } else {
+                if (!node.isLeaf()) {
                     id += node.leftChild();
-                    depth++;
-                    ancestorCosts[depth] = cost;
+                    ancestorCosts[node.treeHeight - 1] = cost;
+                } else {
+                    id += node.size();
                 }
             } else {
-                if (node.isRightChild()) {depth--;}
                 id += node.size();
             }
         }
+
+
     }
 
     void remove(int16_t id){
