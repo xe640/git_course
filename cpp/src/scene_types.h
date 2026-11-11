@@ -16,10 +16,9 @@ struct plane {
     float coneSize;
     glm::vec4 colour;
 
-    inline float ESS() const {
+    inline float diagonal() const {
         float area = size * size;
-        float inertia = (area * area) * (1.0f / 6.0f);
-        return inertia;
+        return glm::sqrt(2.0f * area);
     }
 };
 
@@ -76,9 +75,9 @@ struct world_element {
     uint16_t treeHeight;
     uint16_t flags = WORLD_ELEMENT_FLAG_EMPTY;
 
-    inline float averageCoverage(){
+    inline float averageCoverage() const {
         float bound = glm::pi<float>() * radius * radius;
-        float cover = 1.0f - glm::exp(-surface.size * surface.size / bound);
+        float cover = (bound - surface.size * surface.size) / bound;
         return cover;
     }
 
@@ -124,7 +123,8 @@ struct world_element {
     }
 
     inline float ESS() const {
-        return surface.ESS();
+        float r2 = radius * radius;
+        return glm::pi<float>() * r2 * r2 * 0.5f * averageCoverage();
     }
 
     world_element(){
@@ -162,8 +162,11 @@ inline world_element operator+(const world_element& a, const world_element& b){
     
     plane newSurface = a.surface + b.surface;
     float boundingRadius = glm::max(
-        glm::distance(a.surface.position, newSurface.position) + a.surface.size,
-        glm::distance(b.surface.position, newSurface.position) + b.surface.size
+        glm::max(
+            glm::distance(a.surface.position, newSurface.position) + a.surface.diagonal(),
+            glm::distance(b.surface.position, newSurface.position) + b.surface.diagonal()
+        ),
+        newSurface.diagonal()
     );
 
     return world_element{
@@ -206,13 +209,8 @@ struct world_node
     uint16_t num_nodes;
     int16_t root;
     
-    void insert(world_element element){
-        if (num_nodes == 0) {
-            elements[0] = element;
-            root = 0;
-            return;
-        }
 
+    uint16_t bestSibling(world_element element) const {
         uint16_t bestSibling = root;
         float bestCost = INFINITY;
         uint16_t maxHeight = elements[root].treeHeight;
@@ -236,6 +234,16 @@ struct world_node
             } else {
                 id += node.size();
             }
+        }
+
+        return bestSibling;
+    }
+
+    void insert(world_element element){
+        if (num_nodes == 0) {
+            elements[0] = element;
+            root = 0;
+            return;
         }
 
 
