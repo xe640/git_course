@@ -4,6 +4,7 @@
 #include "../include/GLM/glm.hpp"
 #include "../include/GLM/gtc/matrix_transform.hpp"
 #include "../include/GLM/gtc/type_ptr.hpp"
+#include <iostream>
 #include <cstdint>
 
 #define EPSILON_ELEMENT_UNION 1e-5f
@@ -102,7 +103,7 @@ struct world_element {
         return -(1 << (treeHeight + 1)) + 1;
     }
 
-    inline void addChild(){
+    inline void increaseHeight(){
         treeHeight++;
     }
 
@@ -151,10 +152,21 @@ struct world_element {
         this->radius = radius;
         treeHeight = 0;
     }
+
+    world_element(glm::vec3 emission, glm::vec3 albedo, float radius, plane surface, uint16_t treeHeight, uint16_t flags){
+        this->emission = emission;
+        this->albedo = albedo;
+        this->surface = surface;
+        this->radius = radius;
+        this->treeHeight = treeHeight;
+        this->flags = flags;
+    }
 };
 
 
 inline world_element operator+(const world_element& a, const world_element& b){
+    assert(a.treeHeight == b.treeHeight && "Attempted to merge two elements with unequal heights");
+    
     float areaA = a.surface.size * a.surface.size;
     float areaB = b.surface.size * b.surface.size;
     float total = areaA + areaB;
@@ -173,7 +185,9 @@ inline world_element operator+(const world_element& a, const world_element& b){
         (a.emission * areaA + b.emission * areaB) * areaInverse,
         (a.albedo   * areaA + b.albedo   * areaB) * areaInverse,
         boundingRadius,
-        newSurface
+        newSurface,
+        static_cast<uint16_t>(a.treeHeight + 1),
+        0 //no flags set, as a newly created union of two nodes cannot be empty
     };
 }
 
@@ -223,7 +237,7 @@ struct world_node
             if (node.isEmpty()) {id += node.size(); continue;}
             float cost = ancestorCosts[node.treeHeight] + mergeCost(elements[id], element);
             if (cost < bestCost) {
-                if (cost + node.ESS()) { bestCost = cost; bestSibling = id; }
+                if (cost + node.ESS() < bestCost) { bestCost = cost; bestSibling = id; }
 
                 if (!node.isLeaf()) {
                     id += node.leftChild();
@@ -239,14 +253,122 @@ struct world_node
         return bestSibling;
     }
 
+    void parentRefit(uint16_t parentRefitId){
+        int refitID = parentRefitId;
+        while (refitID <= root)
+        {
+            world_element parentToRefit = elements[refitID];
+            elements[refitID] = elements[refitID + parentToRefit.leftChild()] + elements[refitID + parentToRefit.rightChild()];
+            elements[refitID].flags |= parentToRefit.isRightChild()? WORLD_ELEMENT_FLAG_RIGHT_CHILD : 0;
+            refitID = refitID + parentToRefit.parent();
+        }
+        return;
+    }
+
     void insert(world_element element){
         if (num_nodes == 0) {
-            elements[0] = element;
-            root = 0;
+            element.flags |= WORLD_ELEMENT_FLAG_LEAF_NODE;
+            element.flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+            element.flags &= ~WORLD_ELEMENT_FLAG_EMPTY;
+            element.treeHeight = 1;
+            elements[2] = element; //root with empty slots means less code paths
+            root = 2;
+            num_nodes++;
+            return;
+        } else if (num_nodes == TREE_NODE_COUNT)
+        {
+            std::cout << "Warning: attempted to add an element node to a full world node tree" << std::endl;
             return;
         }
 
+        uint16_t bestSibID = bestSibling(element);
+        world_element bestSib = elements[bestSibID];
+        uint16_t parentRefitId = 0;
 
+        if (bestSib.isLeaf() && bestSib.treeHeight > 0) { //best sibling has empty slots
+            uint16_t newHeight = bestSib.treeHeight - 1;
+            // move new element to right child
+            // move best sibling to left child
+            // set refit id
+            element.flags |= WORLD_ELEMENT_FLAG_LEAF_NODE;
+            element.flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+            element.flags &= ~WORLD_ELEMENT_FLAG_EMPTY;
+            element.treeHeight = newHeight;
+            elements[bestSibID + bestSib.rightChild()] = element;
+
+            bestSibID = bestSibID + bestSib.leftChild();
+            bestSib.treeHeight = newHeight;
+            bestSib.flags &= ~WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+            elements[bestSibID] = bestSib;
+            
+            parentRefitId = bestSibID + bestSib.parent();
+        } else if (bestSibID == root){
+            element.flags |= WORLD_ELEMENT_FLAG_LEAF_NODE;
+            element.flags &= ~WORLD_ELEMENT_FLAG_RIGHT_CHILD; //root is always right child, new element will be left child
+            element.flags &= ~WORLD_ELEMENT_FLAG_EMPTY;
+            element.treeHeight = elements[root].treeHeight;
+            uint16_t newroot = root + elements[root].parent();
+            if (newroot >= TREE_NODE_COUNT){
+                return; //oob safeguard, should find a way to query if this happened, as it means that a new world node needs to be created, implement later
+            }
+            elements[newroot].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+            elements[root + elements[root].sibling()] = element;
+            root = newroot;
+            parentRefitId = root;
+        } else { // otherwise reorganize tree to add new element
+            uint16_t newroot = root + elements[root].parent();
+            if (newroot >= TREE_NODE_COUNT){
+                return; //oob safeguard, should find a way to query if this happened, as it means that a new world node needs to be created, implement later
+            }
+            uint16_t moveStack[elements[root].treeHeight + 1];
+            int stackPos = 0;
+
+            uint16_t toMoveId = bestSibID + bestSib.sibling();
+            while(toMoveId < root){
+                moveStack[stackPos] = toMoveId;
+                stackPos++;
+                toMoveId += elements[toMoveId].parent();
+                toMoveId += elements[toMoveId].sibling();
+            }
+
+            for (; stackPos >= 0; stackPos--){
+
+            }
+            /*
+            //TODO if height of best sibling is 0, kick out its sibling, recalculate parent, and insert the kicked out sibling with the newly created parent being the best sibling
+            // same for if the the best sibling is a right side child, but its whole subtree will need to be moved to the newly created space
+            int shiftAmount = bestSib.size() + 1;
+            uint16_t start = root + elements[root].leftChild();
+            uint16_t newroot = root + elements[root].parent() + shiftAmount;
+            if (newroot >= TREE_NODE_COUNT){
+                return; //same as before
+            }
+            elements[newroot].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+            root = newroot;
+            for (uint16_t i = start; i > bestSibID; i--) // in theory should move everything one tree height up and make some empty space
+            {
+                if (elements[i].isEmpty()) {continue;}
+                int offset = 0;
+                world_element parent = elements[i + elements[i].parent()];
+                if (!parent.isRightChild() && !parent.isEmpty()){
+                    offset = elements[i].isRightChild()? elements[i].parent() + parent.sibling() : elements[i].parent();
+                    offset += parent.size();
+                } else {
+                    offset = elements[i].isRightChild()? elements[i].parent() : elements[i].parent()  + parent.sibling();
+                }
+                elements[i].increaseHeight();
+                elements[i + offset + shiftAmount] = elements[i];
+                elements[i].flags |= WORLD_ELEMENT_FLAG_EMPTY; // hopefully the tree structure would make garbage elements unreachable
+            }
+            */
+            
+        }
+
+        //refit parents from refit id to root
+        parentRefit(parentRefitId);
+        
+        num_nodes++;
+        return;
     }
 
     void remove(int16_t id){
@@ -259,9 +381,12 @@ struct world_node
         int16_t sibling = id + elements[id].sibling();
         bool childSide = elements[parent].isRightChild();
         elements[parent] = elements[sibling];
-        elements[parent].addChild();
-        elements[parent].flags &= 65535 ^ WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+        elements[parent].increaseHeight();
+        elements[parent].flags &= ~WORLD_ELEMENT_FLAG_RIGHT_CHILD;
         if (childSide) {elements[parent].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;}
+
+        parentRefit(elements[parent].parent() + parent);
+        return;
     }
 
     int16_t closest(glm::vec3 pos) const{
