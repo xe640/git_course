@@ -208,7 +208,7 @@ inline AABB operator+(const AABB& a, const AABB&  b) {
     return AABB{glm::min(a.min, b.min), glm::max(a.max, b.max)};
 }
 
-#define MAX_LEAF_NODE_ELEMENTS 512
+#define MAX_LEAF_NODE_ELEMENTS 8192
 #define TREE_NODE_COUNT (2 * MAX_LEAF_NODE_ELEMENTS - 1)
 
 struct world_node
@@ -478,13 +478,6 @@ struct world_node
 
     }
 */
-};
-
-struct tlas_node{
-    int16_t parent = -1; // -1 for null
-    int16_t left = -1;
-    int16_t right = -1;
-    world_node* node = nullptr;
 };
 
 #endif

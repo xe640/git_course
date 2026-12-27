@@ -189,13 +189,21 @@ void RenderListGen::generateDemoRenderList(render_list* list) { // random genera
     }
 }
 
-void RenderListGen::generateListFromWorld(render_list* list, const std::list<const world_node*>& world_nodes){
+void RenderListGen::generateListFromWorld(render_list* list, const world_node& world_node){
     RenderListGen::clearList(list);
-    for(const world_node* node : world_nodes){
-        for(uint8_t i = 0; i < node->num_nodes; i++){
-            plane toAdd = node->elements[i].surface;
-            toAdd.colour = glm::vec4(node->elements[i].emission, 1.0);
-            renderPlane(list, toAdd);
+    if (world_node.num_nodes == 0){
+        return;
+    }
+    int elementId = world_node.root;
+    while (elementId >= 0){
+        const world_element currElement = world_node.elements[elementId];
+        if (currElement.isLeaf()){
+            plane toAdd = currElement.surface;
+            toAdd.colour = glm::vec4(currElement.emission, 1.0f);
+            RenderListGen::renderPlane(list, toAdd);
+            elementId += currElement.size();
+        } else{
+            elementId--;
         }
     }
 }

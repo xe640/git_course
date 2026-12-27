@@ -55,12 +55,14 @@ int main(int argc, char **argv) {
     GLRenderer::Initialize();
     GUIRender::SetShaderReloadCallback(GLRenderer::ReloadShaders);
 
+    std::cout << "Init complete" << std::endl;
+
     while(!glfwWindowShouldClose(window))
     {
         GUIRender::UpdateInput(window);
         GUIRender::DrawGUI();
 
-        GLRenderer::updateRenderList(WorldStorage::getNodesConst(), GUIRender::data);
+        GLRenderer::updateRenderList(WorldStorage::getWorldTree(), GUIRender::data);
         
         GLRenderer::Render(GUIRender::data, GUIRender::getViewTransform);
 

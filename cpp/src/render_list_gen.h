@@ -49,7 +49,7 @@ public:
     static void renderPlaneWire(line_list_ui* list, plane toAdd, float lineThickness);
     static void renderAABB(render_list* list, AABB toAdd, glm::vec4 colour, float lineThickness);
     static void generateDemoRenderList(render_list* list);
-    static void generateListFromWorld(render_list* list, const std::list<const world_node*>& world_nodes);
+    static void generateListFromWorld(render_list* list, const world_node& world_node);
     static void addFromUIList(render_list* list, line_list_ui* toAdd);
 };
 #endif

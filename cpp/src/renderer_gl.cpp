@@ -155,7 +155,7 @@ void GLRenderer::bind_tbo(texture_buffer tbuf, GLint textureSlot){
     glBindTexture(GL_TEXTURE_BUFFER, tbuf.texture);
 }
 
-void GLRenderer::updateRenderList(const std::list<const world_node*>& world_nodes, gui_data state){
+void GLRenderer::updateRenderList(const world_node& world_nodes, gui_data state){
     if(state.demoRender) {
         if (!demo_is_generated) {
             demo_is_generated = true;
