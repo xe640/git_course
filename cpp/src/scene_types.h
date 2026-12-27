@@ -141,7 +141,7 @@ struct world_element {
         this->emission = emission;
         this->albedo = albedo;
         this->surface = surface;
-        radius = surface.size;
+        radius = surface.diagonal();
         treeHeight = 0;
     }
 
@@ -207,11 +207,11 @@ inline AABB operator+(const AABB& a, const AABB&  b) {
     return AABB{glm::min(a.min, b.min), glm::max(a.max, b.max)};
 }
 
-struct tree_node{
+struct tlas_node{
     int16_t parent = -1; // -1 for null
     int16_t left = -1;
     int16_t right = -1;
-    int16_t element = -1;
+    world_node* node = nullptr;
 };
 
 #define MAX_LEAF_NODE_ELEMENTS 512
@@ -316,52 +316,64 @@ struct world_node
             root = newroot;
             parentRefitId = root;
         } else { // otherwise reorganize tree to add new element
-            uint16_t newroot = root + elements[root].parent();
-            if (newroot >= TREE_NODE_COUNT){
-                return; //oob safeguard, should find a way to query if this happened, as it means that a new world node needs to be created, implement later
-            }
-            uint16_t moveStack[elements[root].treeHeight + 1];
+
+            uint16_t originStack[elements[root].treeHeight + 1];
+            uint16_t targetStack[elements[root].treeHeight + 1];
+            bool childSideStack[elements[root].treeHeight + 1];
             int stackPos = 0;
 
             uint16_t toMoveId = bestSibID + bestSib.sibling();
-            while(toMoveId < root){
-                moveStack[stackPos] = toMoveId;
-                stackPos++;
+            bool isFull = true;
+            while (isFull){
+                originStack[stackPos] = toMoveId;
                 toMoveId += elements[toMoveId].parent();
+                childSideStack[stackPos] = !elements[toMoveId].isRightChild(); // in case sibling is empty
                 toMoveId += elements[toMoveId].sibling();
+                targetStack[stackPos] = toMoveId;
+                if (elements[toMoveId].isEmpty()) {isFull = false;}
+                stackPos++;
+            }
+
+            if (toMoveId > root){
+                uint16_t newroot = root + elements[root].parent();
+                if (newroot >= TREE_NODE_COUNT){
+                    return;
+                }
+                elements[newroot].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+                root = newroot;
             }
 
             for (; stackPos >= 0; stackPos--){
-
-            }
-            /*
-            //TODO if height of best sibling is 0, kick out its sibling, recalculate parent, and insert the kicked out sibling with the newly created parent being the best sibling
-            // same for if the the best sibling is a right side child, but its whole subtree will need to be moved to the newly created space
-            int shiftAmount = bestSib.size() + 1;
-            uint16_t start = root + elements[root].leftChild();
-            uint16_t newroot = root + elements[root].parent() + shiftAmount;
-            if (newroot >= TREE_NODE_COUNT){
-                return; //same as before
-            }
-            elements[newroot].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;
-            root = newroot;
-            for (uint16_t i = start; i > bestSibID; i--) // in theory should move everything one tree height up and make some empty space
-            {
-                if (elements[i].isEmpty()) {continue;}
-                int offset = 0;
-                world_element parent = elements[i + elements[i].parent()];
-                if (!parent.isRightChild() && !parent.isEmpty()){
-                    offset = elements[i].isRightChild()? elements[i].parent() + parent.sibling() : elements[i].parent();
-                    offset += parent.size();
-                } else {
-                    offset = elements[i].isRightChild()? elements[i].parent() : elements[i].parent()  + parent.sibling();
+                uint16_t targetId = targetStack[stackPos];
+                uint16_t originId = originStack[stackPos];
+                uint16_t toplevel = targetId;
+                int spacemoved = 0;
+                int moveSize = abs(elements[originId].size());
+                while (spacemoved < moveSize)
+                {
+                    elements[targetId] = elements[originId];
+                    elements[targetId].increaseHeight();
+                    elements[originId].flags |= WORLD_ELEMENT_FLAG_EMPTY;
+                    if (elements[targetId].isLeaf()){
+                        targetId += elements[targetId].size();
+                        spacemoved += abs(elements[originId].size());
+                        originId += elements[originId].size();
+                    } else {
+                        targetId++;
+                        originId++;
+                        spacemoved++;
+                    }
                 }
-                elements[i].increaseHeight();
-                elements[i + offset + shiftAmount] = elements[i];
-                elements[i].flags |= WORLD_ELEMENT_FLAG_EMPTY; // hopefully the tree structure would make garbage elements unreachable
+                elements[toplevel].flags &= ~WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+                elements[toplevel].flags |= childSideStack[stackPos]? WORLD_ELEMENT_FLAG_RIGHT_CHILD : 0;
             }
-            */
-            
+
+            element.flags &= ~WORLD_ELEMENT_FLAG_EMPTY;
+            element.flags &= ~WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+            element.flags |= !bestSib.isRightChild()? WORLD_ELEMENT_FLAG_RIGHT_CHILD : 0;
+            element.flags |= WORLD_ELEMENT_FLAG_LEAF_NODE;
+            elements[bestSibID + bestSib.sibling()] = element;
+            parentRefitId = bestSibID + bestSib.parent();
         }
 
         //refit parents from refit id to root
