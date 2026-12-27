@@ -4,6 +4,7 @@
 #include "../include/GLM/glm.hpp"
 #include "../include/GLM/gtc/matrix_transform.hpp"
 #include "../include/GLM/gtc/type_ptr.hpp"
+#include <cassert>
 #include <iostream>
 #include <cstdint>
 
@@ -229,10 +230,7 @@ struct world_node
             (element.treeHeight + 1.0f) * (element.treeHeight + 1.0f) * WORLD_ELEMENT_HEIGHT_PENALTY;
 
         while (id > -1) {
-            if (id >= TREE_NODE_COUNT) {
-                std::cout << "bestSibling traversal reached out-of-range index " << id << std::endl;
-                return bestSibling;
-            }
+            assert(id < TREE_NODE_COUNT && "bestSibling traversal index is out of bounds");
             const world_element& node = elements[id];
             if (node.isEmpty()) {
                 id += node.size();
@@ -322,10 +320,7 @@ struct world_node
             element.flags &= ~WORLD_ELEMENT_FLAG_EMPTY;
             element.treeHeight = elements[root].treeHeight;
             uint16_t newroot = root + elements[root].parent();
-            if (newroot >= TREE_NODE_COUNT){
-                std::cout << "Warning: root oob, code path bestsib = root" << std::endl;
-                return; //oob safeguard, should find a way to query if this happened, as it means that a new world node needs to be created, implement later
-            }
+            assert(newroot < TREE_NODE_COUNT && "new root index is out of bounds");
             initializeNewRoot(newroot);
             elements[root + elements[root].sibling()] = element;
             root = newroot;
@@ -340,26 +335,17 @@ struct world_node
             int toMoveId = bestSibID + bestSib.sibling();
             bool isFull = true;
             while (isFull){
-                if (toMoveId < 0 || toMoveId >= TREE_NODE_COUNT ||
-                    stackPos >= elements[root].treeHeight + 1) {
-                    std::cout << "Warning: sibling relocation exceeded tree bounds at index "
-                              << toMoveId << std::endl;
-                    return;
-                }
+                assert(toMoveId >= 0 && toMoveId < TREE_NODE_COUNT &&
+                    stackPos < elements[root].treeHeight + 1 &&
+                    "sibling relocation exceeded tree bounds");
                 originStack[stackPos] = static_cast<uint16_t>(toMoveId);
                 const int parentId = toMoveId + elements[toMoveId].parent();
-                if (parentId < 0 || parentId >= TREE_NODE_COUNT) {
-                    std::cout << "Warning: sibling relocation parent is out of bounds at index "
-                              << parentId << std::endl;
-                    return;
-                }
+                assert(parentId >= 0 && parentId < TREE_NODE_COUNT &&
+                    "sibling relocation parent is out of bounds");
                 childSideStack[stackPos] = !elements[parentId].isRightChild(); // in case sibling is empty
                 toMoveId = parentId + elements[parentId].sibling();
-                if (toMoveId < 0 || toMoveId >= TREE_NODE_COUNT) {
-                    std::cout << "Warning: sibling relocation target is out of bounds at index "
-                              << toMoveId << std::endl;
-                    return;
-                }
+                assert(toMoveId >= 0 && toMoveId < TREE_NODE_COUNT &&
+                    "sibling relocation target is out of bounds");
                 targetStack[stackPos] = toMoveId;
                 if (elements[toMoveId].isEmpty()) {isFull = false;}
                 stackPos++;
@@ -367,10 +353,7 @@ struct world_node
 
             if (toMoveId > root){
                 uint16_t newroot = root + elements[root].parent();
-                if (newroot >= TREE_NODE_COUNT){
-                    std::cout << "Warning: root oob, code path general insert" << std::endl;
-                    return;
-                }
+                assert(newroot < TREE_NODE_COUNT && "new root index is out of bounds");
                 initializeNewRoot(newroot);
                 root = newroot;
             }
@@ -378,21 +361,17 @@ struct world_node
             for (--stackPos; stackPos >= 0; stackPos--){
                 int targetId = targetStack[stackPos];
                 int originId = originStack[stackPos];
-                if (targetId < 0 || targetId >= TREE_NODE_COUNT ||
-                    originId < 0 || originId >= TREE_NODE_COUNT) {
-                    std::cout << "Warning: sibling relocation copy exceeded tree bounds." << std::endl;
-                    return;
-                }
+                assert(targetId >= 0 && targetId < TREE_NODE_COUNT &&
+                    originId >= 0 && originId < TREE_NODE_COUNT &&
+                    "sibling relocation copy exceeded tree bounds");
                 int toplevel = targetId;
                 int spacemoved = 0;
                 int moveSize = abs(elements[originId].size());
                 while (spacemoved < moveSize)
                 {
-                    if (targetId < 0 || targetId >= TREE_NODE_COUNT ||
-                        originId < 0 || originId >= TREE_NODE_COUNT) {
-                        std::cout << "Warning: sibling relocation subtree exceeded tree bounds." << std::endl;
-                        return;
-                    }
+                    assert(targetId >= 0 && targetId < TREE_NODE_COUNT &&
+                        originId >= 0 && originId < TREE_NODE_COUNT &&
+                        "sibling relocation subtree exceeded tree bounds");
                     elements[targetId] = elements[originId];
                     elements[targetId].increaseHeight();
                     elements[originId].flags |= WORLD_ELEMENT_FLAG_EMPTY;
