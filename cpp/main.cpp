@@ -1,5 +1,6 @@
 #include <iostream>
 #include <stdio.h>
+#include <string>
 
 #include "include/glad/glad.h"
 #include "include/GLFW/glfw3.h"
@@ -10,13 +11,20 @@
 #include "src/renderer_gl.h"
 #include "src/gui_render.h"
 #include "src/render_list_gen.h"
+#include "src/tests/scene_types_tests.h"
 #include "src/world_storage.h"
 
 void onWindowResize(GLFWwindow* window, int width, int height) {
     glViewport(0, 0, width, height);
 }
 
-int main(int, char **) {
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--run_tests") {
+            return worldNodeTests() ? 0 : 1;
+        }
+    }
+
     std::cout << "Progam start" << std::endl;
     glfwInit();
 

@@ -175,8 +175,8 @@ inline world_element operator+(const world_element& a, const world_element& b){
     plane newSurface = a.surface + b.surface;
     float boundingRadius = glm::max(
         glm::max(
-            glm::distance(a.surface.position, newSurface.position) + a.surface.diagonal(),
-            glm::distance(b.surface.position, newSurface.position) + b.surface.diagonal()
+            glm::distance(a.surface.position, newSurface.position) + a.radius,
+            glm::distance(b.surface.position, newSurface.position) + b.radius
         ),
         newSurface.diagonal()
     );
@@ -207,13 +207,6 @@ inline AABB operator+(const AABB& a, const AABB&  b) {
     return AABB{glm::min(a.min, b.min), glm::max(a.max, b.max)};
 }
 
-struct tlas_node{
-    int16_t parent = -1; // -1 for null
-    int16_t left = -1;
-    int16_t right = -1;
-    world_node* node = nullptr;
-};
-
 #define MAX_LEAF_NODE_ELEMENTS 512
 #define TREE_NODE_COUNT (2 * MAX_LEAF_NODE_ELEMENTS - 1)
 
@@ -225,32 +218,53 @@ struct world_node
     
 
     uint16_t bestSibling(world_element element) const {
-        uint16_t bestSibling = root;
+        uint16_t bestSibling = static_cast<uint16_t>(root);
         float bestCost = INFINITY;
-        uint16_t maxHeight = elements[root].treeHeight;
-        float ancestorCosts[maxHeight + 1];
+        uint16_t bestCapacitySibling = static_cast<uint16_t>(root);
+        float bestCapacityCost = INFINITY;
+        bool hasCapacitySibling = false;
         int id = root;
-        ancestorCosts[maxHeight] = 0.0f;
+        // Ward cost is non-negative, and this is the minimum height penalty for any descendant.
+        const float minimumDescendantCost =
+            (element.treeHeight + 1.0f) * (element.treeHeight + 1.0f) * WORLD_ELEMENT_HEIGHT_PENALTY;
 
         while (id > -1) {
+            if (id >= TREE_NODE_COUNT) {
+                std::cout << "bestSibling traversal reached out-of-range index " << id << std::endl;
+                return bestSibling;
+            }
             const world_element& node = elements[id];
-            if (node.isEmpty()) {id += node.size(); continue;}
-            float cost = ancestorCosts[node.treeHeight] + mergeCost(elements[id], element);
-            if (cost < bestCost) {
-                if (cost + node.ESS() < bestCost) { bestCost = cost; bestSibling = id; }
+            if (node.isEmpty()) {
+                id += node.size();
+                continue;
+            }
 
-                if (!node.isLeaf()) {
-                    id += node.leftChild();
-                    ancestorCosts[node.treeHeight - 1] = cost;
-                } else {
-                    id += node.size();
-                }
+            const float cost = mergeCost(node, element);
+            if (cost < bestCost) {
+                bestCost = cost;
+                bestSibling = static_cast<uint16_t>(id);
+            }
+            if (node.isLeaf() && node.treeHeight > 0 && cost < bestCapacityCost) {
+                bestCapacityCost = cost;
+                bestCapacitySibling = static_cast<uint16_t>(id);
+                hasCapacitySibling = true;
+            }
+
+            if (!node.isLeaf() &&
+                (!hasCapacitySibling || minimumDescendantCost < bestCapacityCost)) {
+                id += node.leftChild();
             } else {
                 id += node.size();
             }
         }
 
-        return bestSibling;
+        // Fill existing reserved leaf space before choosing an insertion that grows the root.
+        return hasCapacitySibling ? bestCapacitySibling : bestSibling;
+    }
+
+    void initializeNewRoot(uint16_t newRoot) {
+        elements[newRoot].treeHeight = elements[root].treeHeight + 1;
+        elements[newRoot].flags = WORLD_ELEMENT_FLAG_RIGHT_CHILD;
     }
 
     void parentRefit(uint16_t parentRefitId){
@@ -309,9 +323,10 @@ struct world_node
             element.treeHeight = elements[root].treeHeight;
             uint16_t newroot = root + elements[root].parent();
             if (newroot >= TREE_NODE_COUNT){
+                std::cout << "Warning: root oob, code path bestsib = root" << std::endl;
                 return; //oob safeguard, should find a way to query if this happened, as it means that a new world node needs to be created, implement later
             }
-            elements[newroot].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+            initializeNewRoot(newroot);
             elements[root + elements[root].sibling()] = element;
             root = newroot;
             parentRefitId = root;
@@ -322,13 +337,29 @@ struct world_node
             bool childSideStack[elements[root].treeHeight + 1];
             int stackPos = 0;
 
-            uint16_t toMoveId = bestSibID + bestSib.sibling();
+            int toMoveId = bestSibID + bestSib.sibling();
             bool isFull = true;
             while (isFull){
-                originStack[stackPos] = toMoveId;
-                toMoveId += elements[toMoveId].parent();
-                childSideStack[stackPos] = !elements[toMoveId].isRightChild(); // in case sibling is empty
-                toMoveId += elements[toMoveId].sibling();
+                if (toMoveId < 0 || toMoveId >= TREE_NODE_COUNT ||
+                    stackPos >= elements[root].treeHeight + 1) {
+                    std::cout << "Warning: sibling relocation exceeded tree bounds at index "
+                              << toMoveId << std::endl;
+                    return;
+                }
+                originStack[stackPos] = static_cast<uint16_t>(toMoveId);
+                const int parentId = toMoveId + elements[toMoveId].parent();
+                if (parentId < 0 || parentId >= TREE_NODE_COUNT) {
+                    std::cout << "Warning: sibling relocation parent is out of bounds at index "
+                              << parentId << std::endl;
+                    return;
+                }
+                childSideStack[stackPos] = !elements[parentId].isRightChild(); // in case sibling is empty
+                toMoveId = parentId + elements[parentId].sibling();
+                if (toMoveId < 0 || toMoveId >= TREE_NODE_COUNT) {
+                    std::cout << "Warning: sibling relocation target is out of bounds at index "
+                              << toMoveId << std::endl;
+                    return;
+                }
                 targetStack[stackPos] = toMoveId;
                 if (elements[toMoveId].isEmpty()) {isFull = false;}
                 stackPos++;
@@ -337,20 +368,31 @@ struct world_node
             if (toMoveId > root){
                 uint16_t newroot = root + elements[root].parent();
                 if (newroot >= TREE_NODE_COUNT){
+                    std::cout << "Warning: root oob, code path general insert" << std::endl;
                     return;
                 }
-                elements[newroot].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+                initializeNewRoot(newroot);
                 root = newroot;
             }
 
-            for (; stackPos >= 0; stackPos--){
-                uint16_t targetId = targetStack[stackPos];
-                uint16_t originId = originStack[stackPos];
-                uint16_t toplevel = targetId;
+            for (--stackPos; stackPos >= 0; stackPos--){
+                int targetId = targetStack[stackPos];
+                int originId = originStack[stackPos];
+                if (targetId < 0 || targetId >= TREE_NODE_COUNT ||
+                    originId < 0 || originId >= TREE_NODE_COUNT) {
+                    std::cout << "Warning: sibling relocation copy exceeded tree bounds." << std::endl;
+                    return;
+                }
+                int toplevel = targetId;
                 int spacemoved = 0;
                 int moveSize = abs(elements[originId].size());
                 while (spacemoved < moveSize)
                 {
+                    if (targetId < 0 || targetId >= TREE_NODE_COUNT ||
+                        originId < 0 || originId >= TREE_NODE_COUNT) {
+                        std::cout << "Warning: sibling relocation subtree exceeded tree bounds." << std::endl;
+                        return;
+                    }
                     elements[targetId] = elements[originId];
                     elements[targetId].increaseHeight();
                     elements[originId].flags |= WORLD_ELEMENT_FLAG_EMPTY;
@@ -359,8 +401,8 @@ struct world_node
                         spacemoved += abs(elements[originId].size());
                         originId += elements[originId].size();
                     } else {
-                        targetId++;
-                        originId++;
+                        targetId--;
+                        originId--;
                         spacemoved++;
                     }
                 }
@@ -457,6 +499,13 @@ struct world_node
 
     }
 */
+};
+
+struct tlas_node{
+    int16_t parent = -1; // -1 for null
+    int16_t left = -1;
+    int16_t right = -1;
+    world_node* node = nullptr;
 };
 
 #endif

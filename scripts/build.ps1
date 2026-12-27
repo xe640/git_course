@@ -38,11 +38,19 @@ if (-not $gpp) {
 $OutName = Read-Host -Prompt "bin name"
 if ([string]::IsNullOrWhiteSpace($OutName)) { $OutName = "test" }
 
+$releaseResponse = Read-Host -Prompt "Release build? (y/N)"
+$buildConfigArgs = @("-g")
+if ($releaseResponse -match "^(y|yes)$") {
+	$buildConfigArgs = @("-O2", "-DNDEBUG", "-g0")
+	Write-Host "Building release configuration."
+} else {
+	Write-Host "Building debug configuration."
+}
+
 $outExe = Join-Path $BuildDir ($OutName + ".exe")
 
 # Minimal g++ build: hardcoded libraries (-lglfw3 -lopengl32)
-$compileArgs = @(
-	"-std=c++17",
+$compileArgs = @("-std=c++17") + $buildConfigArgs + @(
 	"-I$IncludeDir",
 	"-L$LibDir",
 	@($src),
@@ -62,5 +70,13 @@ Write-Host "Building with args:" $compileArgs
 & $gpp.Path @compileArgs
 if ($LASTEXITCODE -ne 0) { Write-Error "g++ failed with exit code $LASTEXITCODE"; exit $LASTEXITCODE }
 Write-Host "Built:" $outExe
+
+Write-Host "Running world node tests..."
+& $outExe --run_tests
+if ($LASTEXITCODE -ne 0) {
+	Write-Error "Tests failed with exit code $LASTEXITCODE"
+	exit $LASTEXITCODE
+}
+Write-Host "Tests passed."
 exit 0
 
