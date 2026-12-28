@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <memory>
 
 #define WORLD_NODE_TEST_ELEMENT_COUNT 64
 
@@ -157,6 +158,52 @@ inline bool worldNodeTreeValidationTest(const world_node& node) {
     }
     std::cout << "World node tree validation passed (" << leafCount << " non-empty leaves)." << std::endl;
     std::cout << "worldNodeTreeValidationTest: end." << std::endl;
+    return true;
+}
+
+inline bool worldNodeTestSameElement(const world_element& a, const world_element& b) {
+    return worldNodeTestSamePosition(a.emission, b.emission) &&
+        worldNodeTestSamePosition(a.albedo, b.albedo) &&
+        a.radius == b.radius &&
+        worldNodeTestSamePosition(a.surface.position, b.surface.position) &&
+        a.surface.size == b.surface.size &&
+        worldNodeTestSamePosition(a.surface.normal, b.surface.normal) &&
+        a.surface.coneSize == b.surface.coneSize &&
+        a.surface.colour.x == b.surface.colour.x &&
+        a.surface.colour.y == b.surface.colour.y &&
+        a.surface.colour.z == b.surface.colour.z &&
+        a.surface.colour.w == b.surface.colour.w &&
+        a.treeHeight == b.treeHeight &&
+        a.flags == b.flags;
+}
+
+inline bool worldNodeSerializationTest(const world_node& node) {
+    std::cout << "worldNodeSerializationTest: begin." << std::endl;
+    try {
+        const save_state saved(node);
+        const std::vector<uint8_t> blob = saved.serialize();
+        const save_state decoded = save_state::deserialize(blob);
+        const std::unique_ptr<world_node> restored(new world_node(decoded));
+
+        if (restored->num_nodes != node.num_nodes || restored->root != node.root ||
+            decoded.world_data.size() != static_cast<std::size_t>(node.root) + 1) {
+            std::cout << "World node serialization test failed: restored metadata or stored element count differs."
+                      << std::endl;
+            return false;
+        }
+        for (int id = 0; id <= node.root; ++id) {
+            if (!worldNodeTestSameElement(node.elements[id], restored->elements[id])) {
+                std::cout << "World node serialization test failed: element " << id
+                          << " differs after blob round-trip." << std::endl;
+                return false;
+            }
+        }
+    } catch (const std::exception& error) {
+        std::cout << "World node serialization test failed: " << error.what() << std::endl;
+        return false;
+    }
+
+    std::cout << "World node serialization test passed." << std::endl;
     return true;
 }
 
@@ -401,13 +448,17 @@ inline bool worldNodeTests() {
     std::cout << "worldNodeTests: bestSibling begin." << std::endl;
     const bool bestSiblingPassed = worldNodeBestSiblingTest(node);
     std::cout << "worldNodeTests: bestSibling end." << std::endl;
+    std::cout << "worldNodeTests: serialization begin." << std::endl;
+    const bool serializationPassed = worldNodeSerializationTest(node);
+    std::cout << "worldNodeTests: serialization end." << std::endl;
     std::cout << "worldNodeTests: closest begin." << std::endl;
     const bool closestPassed = worldNodeClosestTest(node);
     std::cout << "worldNodeTests: closest end." << std::endl;
     std::cout << "worldNodeTests: remove/reinsert sibling begin." << std::endl;
     const bool removeReinsertSiblingPassed = worldNodeRemoveReinsertSiblingTest(node);
     std::cout << "worldNodeTests: remove/reinsert sibling end." << std::endl;
-    return treeValidationPassed && bestSiblingPassed && closestPassed && removeReinsertSiblingPassed;
+    return treeValidationPassed && bestSiblingPassed && serializationPassed &&
+        closestPassed && removeReinsertSiblingPassed;
 }
 
 #endif
