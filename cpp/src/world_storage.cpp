@@ -8,7 +8,7 @@ void WorldStorage::add_to_node(world_node* node, world_element element){
 }
 
 void WorldStorage::addElement(world_element element){
-    if(worldTree = nullptr){
+    if(worldTree == nullptr){
         worldTree = new world_node();
     }
 
@@ -16,9 +16,9 @@ void WorldStorage::addElement(world_element element){
 }
 
 const world_node& WorldStorage::getWorldTree(){
-    if(worldTree = nullptr){
+    if(worldTree == nullptr){
         worldTree = new world_node();
     }
-    
+
     return *worldTree;
 }
