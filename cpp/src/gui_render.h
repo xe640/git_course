@@ -48,6 +48,9 @@ private:
     static float plane_size;
     static float plane_cooldown;
     static float plane_cooldown_max;
+    static plane snapPlacePos(plane target, int& removePrevious);
+    static bool pos_snap;
+    static bool rot_snap;
 public:
     static gui_data data;
 

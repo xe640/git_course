@@ -15,6 +15,14 @@ void WorldStorage::addElement(world_element element){
     add_to_node(worldTree, element);
 }
 
+void WorldStorage::removeElement(int id){
+    if(worldTree == nullptr){
+        worldTree = new world_node();
+    }
+
+    worldTree->remove(id);
+}
+
 const world_node& WorldStorage::getWorldTree(){
     if(worldTree == nullptr){
         worldTree = new world_node();

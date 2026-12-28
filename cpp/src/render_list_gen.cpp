@@ -198,9 +198,11 @@ void RenderListGen::generateListFromWorld(render_list* list, const world_node& w
     while (elementId >= 0){
         const world_element currElement = world_node.elements[elementId];
         if (currElement.isLeaf()){
-            plane toAdd = currElement.surface;
-            toAdd.colour = glm::vec4(currElement.emission, 1.0f);
-            RenderListGen::renderPlane(list, toAdd);
+            if (!currElement.isEmpty()){
+                plane toAdd = currElement.surface;
+                toAdd.colour = glm::vec4(currElement.emission, 1.0f);
+                RenderListGen::renderPlane(list, toAdd);
+            }
             elementId += currElement.size();
         } else{
             elementId--;

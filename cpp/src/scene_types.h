@@ -320,7 +320,9 @@ struct world_node
             element.flags &= ~WORLD_ELEMENT_FLAG_EMPTY;
             element.treeHeight = elements[root].treeHeight;
             uint16_t newroot = root + elements[root].parent();
-            assert(newroot < TREE_NODE_COUNT && "new root index is out of bounds");
+            if (newroot >= TREE_NODE_COUNT){
+                return;
+            }
             initializeNewRoot(newroot);
             elements[root + elements[root].sibling()] = element;
             root = newroot;
@@ -353,7 +355,9 @@ struct world_node
 
             if (toMoveId > root){
                 uint16_t newroot = root + elements[root].parent();
-                assert(newroot < TREE_NODE_COUNT && "new root index is out of bounds");
+                if (newroot >= TREE_NODE_COUNT){
+                    return;
+                }
                 initializeNewRoot(newroot);
                 root = newroot;
             }
@@ -404,8 +408,8 @@ struct world_node
         return;
     }
 
-    void remove(int16_t id){
-        if (id == -1 || !elements[id].isLeaf()){
+    void remove(int id){
+        if (id == -1 || !elements[id].isLeaf() || id > root){
             return;
         }
         elements[id].flags |= WORLD_ELEMENT_FLAG_EMPTY;
@@ -419,6 +423,7 @@ struct world_node
         if (childSide) {elements[parent].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;}
 
         parentRefit(elements[parent].parent() + parent);
+        num_nodes--;
         return;
     }
 

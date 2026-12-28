@@ -17,6 +17,8 @@ bool GUIRender::plane_placed = false;
 float GUIRender::plane_size = 1.0f;
 float GUIRender::plane_cooldown = 0.0f;
 float GUIRender::plane_cooldown_max = 0.3f;
+bool GUIRender::pos_snap = false;
+bool GUIRender::rot_snap = false;
 
 gui_data GUIRender::data = {
     ImVec2(.0f, .0f),
@@ -51,6 +53,89 @@ void GUIRender::Initialize(float mainScale, GLFWwindow* window, const char* glsl
 
     data.ui_lines = new line_list_ui();
     data.ui_lines->numLines = 0;
+}
+
+plane GUIRender::snapPlacePos(plane target, int& removePreviousID){
+    removePreviousID = -1;
+    const world_node& world = WorldStorage::getWorldTree();
+    int closestId = world.closest(target.position);
+    if(closestId == -1){
+        return target;
+    }
+
+    plane closest = world.elements[closestId].surface;
+
+    float dist = glm::distance(target.position, closest.position);
+    if (dist > (target.diagonal() + closest.diagonal()) * 0.5f){
+        return target;
+    }
+
+    if (dist < closest.diagonal() * 0.5f){
+        removePreviousID = closestId;
+        target.position = closest.position;
+        if (rot_snap) {
+            target.normal = closest.normal;
+        }
+        return target;
+    }
+
+    if (!pos_snap){
+        return target;
+    }
+
+    glm::vec3 delta = (target.position - closest.position);
+    glm::vec3 planeUp, planeRight;
+
+    if (glm::abs(closest.normal.y) < 0.99f) {
+        planeRight = glm::normalize(glm::cross(closest.normal, glm::vec3(0.0f, 1.0f, 0.0f)));
+        planeUp = glm::cross(planeRight, closest.normal);
+    } else {
+        planeUp = glm::normalize(glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), closest.normal));
+        planeRight = glm::cross(closest.normal, planeUp);
+    }
+
+    glm::vec2 deltaLocal = glm::vec2(glm::dot(delta, planeRight), glm::dot(delta, planeUp));
+    glm::vec2 snapFactor = glm::sign(deltaLocal) * glm::vec2(glm::abs(deltaLocal.x) > closest.size * .1f, glm::abs(deltaLocal.y) > closest.size * .1f);
+
+    if (rot_snap){
+        target.normal = closest.normal;
+    }
+
+    glm::vec3 planeUpTarget, planeRightTarget;
+
+    if (glm::abs(target.normal.y) < 0.99f) {
+        planeRightTarget = glm::normalize(glm::cross(target.normal, glm::vec3(0.0f, 1.0f, 0.0f)));
+        planeUpTarget = glm::cross(planeRightTarget, target.normal);
+    } else {
+        planeUpTarget = glm::normalize(glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), target.normal));
+        planeRightTarget = glm::cross(target.normal, planeUpTarget);
+    }
+
+    glm::vec2 deltaLocalTarget = glm::vec2(glm::dot(delta, planeRightTarget), glm::dot(delta, planeUpTarget));
+    glm::vec2 snapFactorTarget = glm::sign(deltaLocalTarget) * glm::vec2(glm::abs(deltaLocalTarget.x) > closest.size * .1f, glm::abs(deltaLocalTarget.y) > closest.size * .1f);
+
+    target.position = closest.position;
+    target.position += planeRight * closest.size * .5f * snapFactor.x;
+    target.position += planeUp * closest.size * .5f * snapFactor.y;
+    target.position += planeRightTarget * target.size * .5f * snapFactorTarget.x;
+    target.position += planeUpTarget * target.size * .5f * snapFactorTarget.y;
+
+    closestId = world.closest(target.position);
+    if(closestId == -1){
+        return target;
+    }
+
+    closest = world.elements[closestId].surface;
+    dist = glm::distance(target.position, closest.position);
+
+    if (dist < closest.diagonal() * 0.1f){
+        removePreviousID = closestId;
+        target.position = closest.position;
+        target.normal = closest.normal;
+        return target;
+    }
+
+    return target;
 }
 
 void GUIRender::UpdateInput(GLFWwindow* window){
@@ -116,15 +201,27 @@ void GUIRender::UpdateInput(GLFWwindow* window){
             );
         }
 
+        if(glm::length(moveDir) > 0.1f) {
+            moveDir = glm::normalize(moveDir);
+            data.cameraChanged = true;
+        }
+
+        moveDir *= move_speed * delta_time;
+        cam_pos += cam_basis * moveDir;
+        data.camPos = cam_pos;
+
         glm::vec3 camFwd = cam_basis * glm::vec3(0.0, 0.0, -1.0);
 
         glm::vec3 planePos = camFwd * 2.5f * plane_size + cam_pos;
 
+        int removePreviousElementID = -1;
         plane surface = {
             planePos, plane_size,
             -camFwd, 1.0f,
             glm::vec4(1.0f)
         };
+
+        surface = snapPlacePos(surface, removePreviousElementID);
 
         RenderListGen::renderPlaneWire(data.ui_lines, surface, 0.01 * plane_size);
 
@@ -142,16 +239,9 @@ void GUIRender::UpdateInput(GLFWwindow* window){
                 surface
             };
 
+            WorldStorage::removeElement(removePreviousElementID);
             WorldStorage::addElement(element);
         }
-        
-        if(glm::length(moveDir) > 0.1f) {
-            moveDir = glm::normalize(moveDir);
-            data.cameraChanged = true;
-        }
-        moveDir *= move_speed * delta_time;
-        cam_pos += cam_basis * moveDir;
-        data.camPos = cam_pos;
     }
 
     if(plane_cooldown > 0.0f){
@@ -201,6 +291,8 @@ void GUIRender::DrawGUI(){
         ImGui::DragFloat("Plane placement cooldown", &plane_cooldown_max, 0.001f);
 
         ImGui::Checkbox("Use alternate control scheme", &use_alternate_controls);
+        ImGui::Checkbox("Snap positions", &pos_snap);
+        ImGui::Checkbox("Snap rotation", &rot_snap);
         ImGui::Checkbox("Demo scene", &data.demoRender);
 
         ImGui::End();

@@ -10,6 +10,7 @@ private:
     static void add_to_node(world_node* node, world_element element);
 public:
     static void addElement(world_element element);
+    static void removeElement(int id);
     static const world_node& getWorldTree();
 };
 

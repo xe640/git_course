@@ -160,6 +160,116 @@ inline bool worldNodeTreeValidationTest(const world_node& node) {
     return true;
 }
 
+inline bool worldNodeRemoveReinsertSiblingTest(world_node& node) {
+    std::cout << "worldNodeRemoveReinsertSiblingTest: begin." << std::endl;
+    bool testedElements[WORLD_NODE_TEST_ELEMENT_COUNT] = {};
+
+    for (std::size_t testCase = 0; testCase < 16; ++testCase) {
+        int removedId = -1;
+        std::size_t removedElementIndex = 0;
+        glm::vec3 originalSiblingPosition(0.0f);
+        for (int id = 0; id <= node.root && id < node.num_nodes; ++id) {
+            const world_element& element = node.elements[id];
+            if (element.isEmpty() || !element.isLeaf() || !worldNodeTestIsReachable(node, id)) {
+                continue;
+            }
+
+            const int siblingId = id + element.sibling();
+            if (siblingId < 0 || siblingId > node.root ||
+                node.elements[siblingId].isEmpty() || !node.elements[siblingId].isLeaf() ||
+                !worldNodeTestIsReachable(node, siblingId)) {
+                continue;
+            }
+
+            bool matchesUntestedElement = false;
+            for (std::size_t i = 0; i < WORLD_NODE_TEST_ELEMENT_COUNT; ++i) {
+                if (!testedElements[i] &&
+                    worldNodeTestSamePosition(element.surface.position,
+                                             worldNodeTestElement(i).surface.position)) {
+                    removedElementIndex = i;
+                    matchesUntestedElement = true;
+                    break;
+                }
+            }
+            if (!matchesUntestedElement) {
+                continue;
+            }
+
+            removedId = id;
+            originalSiblingPosition = node.elements[siblingId].surface.position;
+            break;
+        }
+
+        if (removedId < 0) {
+            std::cout << "World node remove/reinsert sibling test failed on case " << testCase
+                      << ": no untested removable leaf with a leaf sibling was found." << std::endl;
+            return false;
+        }
+
+        std::cout << "worldNodeRemoveReinsertSiblingTest: case " << testCase
+                  << " remove(" << removedId << ") begin; element="
+                  << removedElementIndex << "." << std::endl;
+        node.remove(removedId);
+        std::cout << "worldNodeRemoveReinsertSiblingTest: case " << testCase
+                  << " remove end." << std::endl;
+        if (!node.elements[removedId].isEmpty()) {
+            std::cout << "World node remove/reinsert sibling test failed on case " << testCase
+                      << ": remove did not empty leaf " << removedId << "." << std::endl;
+            return false;
+        }
+
+        const world_element reinsertedElement = worldNodeTestElement(removedElementIndex);
+        std::cout << "worldNodeRemoveReinsertSiblingTest: case " << testCase
+                  << " insert(" << removedElementIndex << ") begin." << std::endl;
+        node.insert(reinsertedElement);
+        std::cout << "worldNodeRemoveReinsertSiblingTest: case " << testCase
+                  << " insert end." << std::endl;
+        testedElements[removedElementIndex] = true;
+
+        int reinsertedId = -1;
+        for (int id = 0; id <= node.root; ++id) {
+            const world_element& element = node.elements[id];
+            if (!element.isEmpty() && element.isLeaf() && worldNodeTestIsReachable(node, id) &&
+                worldNodeTestSamePosition(element.surface.position, reinsertedElement.surface.position)) {
+                reinsertedId = id;
+                break;
+            }
+        }
+
+        if (reinsertedId < 0) {
+            std::cout << "World node remove/reinsert sibling test failed on case " << testCase
+                      << ": reinserted leaf was not found." << std::endl;
+            return false;
+        }
+
+        const int newSiblingId = reinsertedId + node.elements[reinsertedId].sibling();
+        if (newSiblingId < 0 || newSiblingId > node.root ||
+            node.elements[newSiblingId].isEmpty() || !node.elements[newSiblingId].isLeaf()) {
+            std::cout << "World node remove/reinsert sibling test failed on case " << testCase
+                      << ": reinserted leaf has no non-empty leaf sibling." << std::endl;
+            return false;
+        }
+
+        if (!worldNodeTestSamePosition(node.elements[newSiblingId].surface.position,
+                                       originalSiblingPosition)) {
+            std::cout << "World node remove/reinsert sibling test failed on case " << testCase
+                      << " for element " << removedElementIndex << ": original sibling was at ("
+                      << originalSiblingPosition.x << ", " << originalSiblingPosition.y << ", "
+                      << originalSiblingPosition.z << "), but new sibling is at ("
+                      << node.elements[newSiblingId].surface.position.x << ", "
+                      << node.elements[newSiblingId].surface.position.y << ", "
+                      << node.elements[newSiblingId].surface.position.z << ")." << std::endl;
+            return false;
+        }
+
+        std::cout << "World node remove/reinsert sibling case " << testCase
+                  << " passed for element " << removedElementIndex << "." << std::endl;
+    }
+
+    std::cout << "World node remove/reinsert sibling test passed (16 cases)." << std::endl;
+    return true;
+}
+
 inline uint16_t worldNodeBestSiblingBruteForce(const world_node& node, world_element element) {
     uint16_t bestSibling = static_cast<uint16_t>(node.root);
     float bestCost = INFINITY;
@@ -283,7 +393,7 @@ inline bool worldNodeClosestTest(const world_node& node) {
 
 inline bool worldNodeTests() {
     std::cout << "worldNodeTests: fixture creation begin." << std::endl;
-    const world_node node = worldNodeTestsInit();
+    world_node node = worldNodeTestsInit();
     std::cout << "worldNodeTests: fixture creation end." << std::endl;
     std::cout << "worldNodeTests: tree validation begin." << std::endl;
     const bool treeValidationPassed = worldNodeTreeValidationTest(node);
@@ -294,7 +404,10 @@ inline bool worldNodeTests() {
     std::cout << "worldNodeTests: closest begin." << std::endl;
     const bool closestPassed = worldNodeClosestTest(node);
     std::cout << "worldNodeTests: closest end." << std::endl;
-    return treeValidationPassed && bestSiblingPassed && closestPassed;
+    std::cout << "worldNodeTests: remove/reinsert sibling begin." << std::endl;
+    const bool removeReinsertSiblingPassed = worldNodeRemoveReinsertSiblingTest(node);
+    std::cout << "worldNodeTests: remove/reinsert sibling end." << std::endl;
+    return treeValidationPassed && bestSiblingPassed && closestPassed && removeReinsertSiblingPassed;
 }
 
 #endif
