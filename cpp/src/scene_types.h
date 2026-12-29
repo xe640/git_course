@@ -481,8 +481,8 @@ struct world_node
 
         int spacemoved = 0;
         int moveSize = abs(elements[originId].size());
-        std::vector<relocation> relocations;
-        relocations.reserve(static_cast<std::size_t>(moveSize));
+        relocation relocations[moveSize];
+        int relocationCount = 0;
         while (spacemoved < moveSize)
         {
             assert(targetId >= 0 && targetId < TREE_NODE_COUNT &&
@@ -491,11 +491,11 @@ struct world_node
             const int sourceSize = elements[originId].size();
             world_element moved = elements[originId];
             moved.increaseHeight();
-            relocations.push_back({
+            relocations[relocationCount] = {
                 static_cast<uint16_t>(originId),
                 static_cast<uint16_t>(targetId),
                 moved
-            });
+            };
             if (moved.isLeaf()){
                 targetId += moved.size();
                 spacemoved += abs(sourceSize);
@@ -505,13 +505,14 @@ struct world_node
                 originId--;
                 spacemoved++;
             }
+            relocationCount++;
         }
 
-        for (const relocation& entry : relocations) {
-            elements[entry.origin].flags |= WORLD_ELEMENT_FLAG_EMPTY;
+        for (int i = 0; i < relocationCount; i++) {
+            elements[relocations[i].origin].flags |= WORLD_ELEMENT_FLAG_EMPTY;
         }
-        for (const relocation& entry : relocations) {
-            elements[entry.target] = entry.element;
+        for (int i = 0; i < relocationCount; i++) {
+            elements[relocations[i].target] = relocations[i].element;
         }
     }
 };
