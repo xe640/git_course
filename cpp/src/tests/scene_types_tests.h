@@ -74,9 +74,134 @@ inline bool worldNodeTestIsReachable(const world_node& node, int id) {
     return !node.elements[node.root].isEmpty();
 }
 
+inline bool worldNodeCollectSubtreeLeafPositions(
+    const world_node& node,
+    int subtreeRoot,
+    std::vector<glm::vec3>& positions
+) {
+    std::vector<int> pending;
+    pending.push_back(subtreeRoot);
+    bool visited[TREE_NODE_COUNT] = {};
+
+    while (!pending.empty()) {
+        const int id = pending.back();
+        pending.pop_back();
+        if (id < 0 || id >= TREE_NODE_COUNT || visited[id]) {
+            return false;
+        }
+        visited[id] = true;
+
+        const world_element& element = node.elements[id];
+        if (element.isEmpty()) {
+            return false;
+        }
+        if (element.isLeaf()) {
+            positions.push_back(element.surface.position);
+            continue;
+        }
+
+        const int leftChild = id + element.leftChild();
+        const int rightChild = id + element.rightChild();
+        if (leftChild < 0 || leftChild >= TREE_NODE_COUNT ||
+            rightChild < 0 || rightChild >= TREE_NODE_COUNT) {
+            return false;
+        }
+        pending.push_back(leftChild);
+        pending.push_back(rightChild);
+    }
+
+    return true;
+}
+
+inline bool worldNodeNoOrphansTest(
+    const world_node& node,
+    std::size_t expectedLeafCount,
+    std::size_t expectedNodeCount,
+    std::size_t testCase
+) {
+    if (node.root < 0 || node.root >= TREE_NODE_COUNT) {
+        std::cout << "Repeated subtree removal test failed on case " << testCase
+                  << ": invalid root " << node.root << "." << std::endl;
+        return false;
+    }
+
+    bool reachable[TREE_NODE_COUNT] = {};
+    int parentOf[TREE_NODE_COUNT];
+    for (int id = 0; id < TREE_NODE_COUNT; ++id) {
+        parentOf[id] = -2;
+    }
+    std::vector<int> pending;
+    pending.push_back(node.root);
+    parentOf[node.root] = -1;
+    std::size_t leafCount = 0;
+    std::size_t nodeCount = 0;
+
+    while (!pending.empty()) {
+        const int id = pending.back();
+        pending.pop_back();
+        if (id < 0 || id >= TREE_NODE_COUNT || reachable[id]) {
+            std::cout << "Repeated subtree removal test failed on case " << testCase
+                      << ": invalid or multiply referenced node " << id << "." << std::endl;
+            return false;
+        }
+        reachable[id] = true;
+
+        const world_element& element = node.elements[id];
+        if (element.isEmpty()) {
+            std::cout << "Repeated subtree removal test failed on case " << testCase
+                      << ": reachable node " << id << " is empty; parent=" << parentOf[id];
+            if (parentOf[id] >= 0) {
+                const world_element& parent = node.elements[parentOf[id]];
+                std::cout << ", parent height=" << parent.treeHeight
+                          << ", flags=" << parent.flags
+                          << ", left=" << parentOf[id] + parent.leftChild()
+                          << ", right=" << parentOf[id] + parent.rightChild();
+            }
+            std::cout << "." << std::endl;
+            return false;
+        }
+        ++nodeCount;
+        if (element.isLeaf()) {
+            ++leafCount;
+            continue;
+        }
+
+        const int leftChild = id + element.leftChild();
+        const int rightChild = id + element.rightChild();
+        if (leftChild < 0 || leftChild >= TREE_NODE_COUNT ||
+            rightChild < 0 || rightChild >= TREE_NODE_COUNT) {
+            std::cout << "Repeated subtree removal test failed on case " << testCase
+                      << ": node " << id << " has an out-of-range child." << std::endl;
+            return false;
+        }
+        parentOf[leftChild] = id;
+        parentOf[rightChild] = id;
+        pending.push_back(leftChild);
+        pending.push_back(rightChild);
+    }
+
+    for (int id = 0; id < TREE_NODE_COUNT; ++id) {
+        if (!node.elements[id].isEmpty() && !reachable[id]) {
+            std::cout << "Repeated subtree removal test failed on case " << testCase
+                      << ": non-empty node " << id << " is orphaned." << std::endl;
+            return false;
+        }
+    }
+    if (leafCount != expectedLeafCount || nodeCount != expectedNodeCount ||
+        node.num_nodes != expectedNodeCount) {
+        std::cout << "Repeated subtree removal test failed on case " << testCase
+                  << ": expected " << expectedLeafCount << " leaves and " << expectedNodeCount
+                  << " nodes, found " << leafCount << " leaves, " << nodeCount
+                  << " reachable nodes, and num_nodes=" << node.num_nodes << "." << std::endl;
+        return false;
+    }
+    return true;
+}
+
 inline bool worldNodeTreeValidationTest(const world_node& node) {
     std::cout << "worldNodeTreeValidationTest: begin." << std::endl;
-    if (node.num_nodes != WORLD_NODE_TEST_ELEMENT_COUNT || node.root < 0 || node.root >= TREE_NODE_COUNT) {
+    if (node.num_nodes != WORLD_NODE_TEST_ELEMENT_COUNT * 2 - 1 ||
+        node.root < 0 || node.root >= TREE_NODE_COUNT) {
         std::cout << "World node tree validation failed: invalid node count or root (nodes="
                   << node.num_nodes << ", root=" << node.root << ")." << std::endl;
         return false;
@@ -317,6 +442,105 @@ inline bool worldNodeRemoveReinsertSiblingTest(world_node& node) {
     return true;
 }
 
+inline bool worldNodeRepeatedSubtreeRemovalTest(world_node& node) {
+    std::cout << "worldNodeRepeatedSubtreeRemovalTest: begin." << std::endl;
+    const std::size_t initialLeafCount = WORLD_NODE_TEST_ELEMENT_COUNT;
+    const std::size_t initialNodeCount = initialLeafCount * 2 - 1;
+    if (!worldNodeNoOrphansTest(node, initialLeafCount, initialNodeCount, 0) ||
+        node.elements[node.root].isLeaf()) {
+        std::cout << "Repeated subtree removal test failed: fixture is not a valid internal tree."
+                  << std::endl;
+        return false;
+    }
+
+    const int leftChild = node.root + node.elements[node.root].leftChild();
+    const int rightChild = node.root + node.elements[node.root].rightChild();
+    std::vector<glm::vec3> leftPositions;
+    std::vector<glm::vec3> rightPositions;
+    if (!worldNodeCollectSubtreeLeafPositions(node, leftChild, leftPositions) ||
+        !worldNodeCollectSubtreeLeafPositions(node, rightChild, rightPositions)) {
+        std::cout << "Repeated subtree removal test failed: could not enumerate root subtrees."
+                  << std::endl;
+        return false;
+    }
+
+    const std::vector<glm::vec3>& subtreePositions =
+        leftPositions.size() >= rightPositions.size() ? leftPositions : rightPositions;
+    const std::size_t removalCount = subtreePositions.size() < 16
+        ? subtreePositions.size()
+        : 16;
+    if (removalCount < 2) {
+        std::cout << "Repeated subtree removal test failed: selected subtree has fewer than two leaves."
+                  << std::endl;
+        return false;
+    }
+
+    bool removedElements[WORLD_NODE_TEST_ELEMENT_COUNT] = {};
+    std::size_t leavesRemaining = initialLeafCount;
+    std::size_t nodesRemaining = initialNodeCount;
+    for (std::size_t testCase = 0; testCase < removalCount; ++testCase) {
+        int removeId = -1;
+        std::size_t elementIndex = WORLD_NODE_TEST_ELEMENT_COUNT;
+        for (int id = 0; id <= node.root; ++id) {
+            const world_element& element = node.elements[id];
+            if (element.isEmpty() || !element.isLeaf() ||
+                !worldNodeTestIsReachable(node, id)) {
+                continue;
+            }
+
+            for (std::size_t i = 0; i < WORLD_NODE_TEST_ELEMENT_COUNT; ++i) {
+                if (!removedElements[i] &&
+                    worldNodeTestSamePosition(element.surface.position,
+                                              worldNodeTestElement(i).surface.position)) {
+                    for (const glm::vec3& subtreePosition : subtreePositions) {
+                        if (worldNodeTestSamePosition(element.surface.position, subtreePosition)) {
+                            removeId = id;
+                            elementIndex = i;
+                            break;
+                        }
+                    }
+                    if (removeId >= 0) {
+                        break;
+                    }
+                }
+            }
+            if (removeId >= 0) {
+                break;
+            }
+        }
+
+        if (removeId < 0 || elementIndex >= WORLD_NODE_TEST_ELEMENT_COUNT) {
+            std::cout << "Repeated subtree removal test failed on case " << testCase
+                      << ": no remaining leaf from the selected subtree was found." << std::endl;
+            return false;
+        }
+
+        const world_element& removedLeaf = node.elements[removeId];
+        const int targetId = removeId + removedLeaf.parent();
+        const int originId = removeId + removedLeaf.sibling();
+        const world_element& source = node.elements[originId];
+        std::cout << "worldNodeRepeatedSubtreeRemovalTest: remove(" << removeId
+                  << "), element=" << elementIndex << " begin; height="
+                  << removedLeaf.treeHeight << ", flags=" << removedLeaf.flags
+                  << ", target=" << targetId << ", origin=" << originId
+                  << ", origin height=" << source.treeHeight
+                  << ", origin flags=" << source.flags
+                  << ", origin size=" << source.size() << "." << std::endl;
+        node.remove(removeId);
+        std::cout << "worldNodeRepeatedSubtreeRemovalTest: remove end." << std::endl;
+        removedElements[elementIndex] = true;
+        --leavesRemaining;
+        nodesRemaining -= 2;
+        if (!worldNodeNoOrphansTest(node, leavesRemaining, nodesRemaining, testCase + 1)) {
+            return false;
+        }
+    }
+
+    std::cout << "World node repeated subtree removal test passed ("
+              << removalCount << " cases)." << std::endl;
+    return true;
+}
+
 inline uint16_t worldNodeBestSiblingBruteForce(const world_node& node, world_element element) {
     uint16_t bestSibling = static_cast<uint16_t>(node.root);
     float bestCost = INFINITY;
@@ -457,8 +681,24 @@ inline bool worldNodeTests() {
     std::cout << "worldNodeTests: remove/reinsert sibling begin." << std::endl;
     const bool removeReinsertSiblingPassed = worldNodeRemoveReinsertSiblingTest(node);
     std::cout << "worldNodeTests: remove/reinsert sibling end." << std::endl;
-    return treeValidationPassed && bestSiblingPassed && serializationPassed &&
-        closestPassed && removeReinsertSiblingPassed;
+    std::cout << "worldNodeTests: repeated subtree removal begin." << std::endl;
+    const bool repeatedSubtreeRemovalPassed = worldNodeRepeatedSubtreeRemovalTest(node);
+    std::cout << "worldNodeTests: repeated subtree removal end." << std::endl;
+    const bool allPassed = treeValidationPassed && bestSiblingPassed && serializationPassed &&
+        closestPassed && removeReinsertSiblingPassed && repeatedSubtreeRemovalPassed;
+    if (allPassed) {
+        std::cout << "worldNodeTests: all tests passed." << std::endl;
+    } else {
+        std::cout << "worldNodeTests: failed tests:";
+        if (!treeValidationPassed) { std::cout << " tree validation"; }
+        if (!bestSiblingPassed) { std::cout << " bestSibling"; }
+        if (!serializationPassed) { std::cout << " serialization"; }
+        if (!closestPassed) { std::cout << " closest"; }
+        if (!removeReinsertSiblingPassed) { std::cout << " remove/reinsert sibling"; }
+        if (!repeatedSubtreeRemovalPassed) { std::cout << " repeated subtree removal"; }
+        std::cout << "." << std::endl;
+    }
+    return allPassed;
 }
 
 #endif

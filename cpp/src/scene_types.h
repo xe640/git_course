@@ -296,7 +296,7 @@ struct world_node
             element.treeHeight = 1;
             elements[2] = element; //root with empty slots means less code paths
             root = 2;
-            num_nodes++;
+            num_nodes = 1;
             return;
         } else if (num_nodes == TREE_NODE_COUNT)
         {
@@ -380,26 +380,7 @@ struct world_node
                     originId >= 0 && originId < TREE_NODE_COUNT &&
                     "sibling relocation copy exceeded tree bounds");
                 int toplevel = targetId;
-                int spacemoved = 0;
-                int moveSize = abs(elements[originId].size());
-                while (spacemoved < moveSize)
-                {
-                    assert(targetId >= 0 && targetId < TREE_NODE_COUNT &&
-                        originId >= 0 && originId < TREE_NODE_COUNT &&
-                        "sibling relocation subtree exceeded tree bounds");
-                    elements[targetId] = elements[originId];
-                    elements[targetId].increaseHeight();
-                    elements[originId].flags |= WORLD_ELEMENT_FLAG_EMPTY;
-                    if (elements[targetId].isLeaf()){
-                        targetId += elements[targetId].size();
-                        spacemoved += abs(elements[originId].size());
-                        originId += elements[originId].size();
-                    } else {
-                        targetId--;
-                        originId--;
-                        spacemoved++;
-                    }
-                }
+                shiftSubtreeUp(originId, targetId);
                 elements[toplevel].flags &= ~WORLD_ELEMENT_FLAG_RIGHT_CHILD;
                 elements[toplevel].flags |= childSideStack[stackPos]? WORLD_ELEMENT_FLAG_RIGHT_CHILD : 0;
             }
@@ -412,10 +393,9 @@ struct world_node
             parentRefitId = bestSibID + bestSib.parent();
         }
 
-        //refit parents from refit id to root
         parentRefit(parentRefitId);
         
-        num_nodes++;
+        num_nodes += 2;
         return;
     }
 
@@ -425,16 +405,17 @@ struct world_node
         }
         elements[id].flags |= WORLD_ELEMENT_FLAG_EMPTY;
 
-        int16_t parent = id + elements[id].parent();
-        int16_t sibling = id + elements[id].sibling();
-        bool childSide = elements[parent].isRightChild();
-        elements[parent] = elements[sibling];
-        elements[parent].increaseHeight();
-        elements[parent].flags &= ~WORLD_ELEMENT_FLAG_RIGHT_CHILD;
-        if (childSide) {elements[parent].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;}
-
-        parentRefit(elements[parent].parent() + parent);
-        num_nodes--;
+        int16_t target = id + elements[id].parent();
+        int16_t origin = id + elements[id].sibling();
+        bool childSide = elements[target].isRightChild();
+        shiftSubtreeUp(origin, target);
+        elements[target].flags &= ~WORLD_ELEMENT_FLAG_RIGHT_CHILD;
+        if (childSide) {elements[target].flags |= WORLD_ELEMENT_FLAG_RIGHT_CHILD;}
+        
+        if (id == root) {num_nodes = 0;} else {
+            parentRefit(elements[target].parent() + target);
+            num_nodes -= 2;
+        }
         return;
     }
 
@@ -489,11 +470,50 @@ struct world_node
 
         return bestID;
     }
-/*
-    std::vector<plane> getRenderListLod(uint8_t lod) const{
 
+    private:
+    void shiftSubtreeUp(uint16_t originId, uint16_t targetId){
+        struct relocation {
+            uint16_t origin;
+            uint16_t target;
+            world_element element;
+        };
+
+        int spacemoved = 0;
+        int moveSize = abs(elements[originId].size());
+        std::vector<relocation> relocations;
+        relocations.reserve(static_cast<std::size_t>(moveSize));
+        while (spacemoved < moveSize)
+        {
+            assert(targetId >= 0 && targetId < TREE_NODE_COUNT &&
+                originId >= 0 && originId < TREE_NODE_COUNT &&
+                "sibling relocation subtree exceeded tree bounds");
+            const int sourceSize = elements[originId].size();
+            world_element moved = elements[originId];
+            moved.increaseHeight();
+            relocations.push_back({
+                static_cast<uint16_t>(originId),
+                static_cast<uint16_t>(targetId),
+                moved
+            });
+            if (moved.isLeaf()){
+                targetId += moved.size();
+                spacemoved += abs(sourceSize);
+                originId += sourceSize;
+            } else {
+                targetId--;
+                originId--;
+                spacemoved++;
+            }
+        }
+
+        for (const relocation& entry : relocations) {
+            elements[entry.origin].flags |= WORLD_ELEMENT_FLAG_EMPTY;
+        }
+        for (const relocation& entry : relocations) {
+            elements[entry.target] = entry.element;
+        }
     }
-*/
 };
 
 namespace world_node_blob {
@@ -550,6 +570,21 @@ namespace world_node_blob {
         return value;
     }
 
+    inline glm::vec3 readVec3(const uint8_t* input, std::size_t size, std::size_t& offset) {
+        const float x = readFloat(input, size, offset);
+        const float y = readFloat(input, size, offset);
+        const float z = readFloat(input, size, offset);
+        return glm::vec3(x, y, z);
+    }
+
+    inline glm::vec4 readVec4(const uint8_t* input, std::size_t size, std::size_t& offset) {
+        const float x = readFloat(input, size, offset);
+        const float y = readFloat(input, size, offset);
+        const float z = readFloat(input, size, offset);
+        const float w = readFloat(input, size, offset);
+        return glm::vec4(x, y, z, w);
+    }
+
     inline void appendElement(std::vector<uint8_t>& output, const world_element& element) {
         appendFloat(output, element.emission.x);
         appendFloat(output, element.emission.y);
@@ -575,31 +610,15 @@ namespace world_node_blob {
     }
 
     inline world_element readElement(const uint8_t* input, std::size_t size, std::size_t& offset) {
-        glm::vec3 emission(
-            readFloat(input, size, offset),
-            readFloat(input, size, offset),
-            readFloat(input, size, offset));
-        glm::vec3 albedo(
-            readFloat(input, size, offset),
-            readFloat(input, size, offset),
-            readFloat(input, size, offset));
+        const glm::vec3 emission = readVec3(input, size, offset);
+        const glm::vec3 albedo = readVec3(input, size, offset);
         const float radius = readFloat(input, size, offset);
         plane surface = {
-            glm::vec3(
-                readFloat(input, size, offset),
-                readFloat(input, size, offset),
-                readFloat(input, size, offset)),
+            readVec3(input, size, offset),
             readFloat(input, size, offset),
-            glm::vec3(
-                readFloat(input, size, offset),
-                readFloat(input, size, offset),
-                readFloat(input, size, offset)),
+            readVec3(input, size, offset),
             readFloat(input, size, offset),
-            glm::vec4(
-                readFloat(input, size, offset),
-                readFloat(input, size, offset),
-                readFloat(input, size, offset),
-                readFloat(input, size, offset))
+            readVec4(input, size, offset)
         };
         const uint16_t treeHeight = readU16(input, size, offset);
         const uint16_t flags = readU16(input, size, offset);
