@@ -15,9 +15,9 @@ render_list* GLRenderer::r_list = nullptr;
 bool GLRenderer::demo_is_generated = false;
 
 void GLRenderer::Initialize(){
-    triangle_shader = new Shader("../shaders/triangleVS.glsl", "../shaders/triangleFS.glsl");
-    plane_shader = new Shader("../shaders/planeVS.glsl", "../shaders/planeFS.glsl");
-    line_shader = new Shader("../shaders/lineVS.glsl", "../shaders/lineFS.glsl");
+    triangle_shader = new Shader("./resources/shaders/triangleVS.glsl", "./resources/shaders/triangleFS.glsl");
+    plane_shader = new Shader("./resources/shaders/planeVS.glsl", "./resources/shaders/planeFS.glsl");
+    line_shader = new Shader("./resources/shaders/lineVS.glsl", "./resources/shaders/lineFS.glsl");
     r_list = new render_list();
 
     glGenVertexArrays(1, &VAO);

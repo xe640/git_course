@@ -13,6 +13,7 @@
 #include "src/render_list_gen.h"
 #include "src/tests/scene_types_tests.h"
 #include "src/world_storage.h"
+#include "src/database.h"
 
 void onWindowResize(GLFWwindow* window, int width, int height) {
     glViewport(0, 0, width, height);
@@ -26,6 +27,9 @@ int main(int argc, char **argv) {
     }
 
     std::cout << "Progam start" << std::endl;
+    Database* db = new Database();
+    db->initConnection();
+
     glfwInit();
 
     const char* glsl_version = nullptr;
