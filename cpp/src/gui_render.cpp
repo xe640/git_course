@@ -14,6 +14,7 @@ float GUIRender::delta_time = 0.0f;
 double GUIRender::last_frame = 0.0f;
 bool GUIRender::use_alternate_controls = false;
 bool GUIRender::plane_placed = false;
+bool GUIRender::plane_removed = false;
 float GUIRender::plane_size = 1.0f;
 float GUIRender::plane_cooldown = 0.0f;
 float GUIRender::plane_cooldown_max = 0.3f;
@@ -67,6 +68,14 @@ plane GUIRender::snapPlacePos(plane target, int& removePreviousID){
 
     float dist = glm::distance(target.position, closest.position);
     if (dist > (target.diagonal() + closest.diagonal()) * 0.5f){
+        if (rot_snap) {
+            glm::vec3 snapSign = glm::sign(target.normal);
+            target.normal = glm::abs(target.normal);
+            glm::bvec3 dir = glm::greaterThanEqual(target.normal, glm::vec3(glm::max(target.normal.x, glm::max(target.normal.y, target.normal.z))));
+            if (dir.x) {target.normal = glm::vec3(snapSign.x, 0.0f, 0.0f);}
+            else if (dir.y) {target.normal = glm::vec3(0.0f, snapSign.y, 0.0f);}
+            else {target.normal = glm::vec3(0.0f, 0.0f, snapSign.z);}
+        }
         return target;
     }
 
@@ -98,7 +107,15 @@ plane GUIRender::snapPlacePos(plane target, int& removePreviousID){
     glm::vec2 snapFactor = glm::sign(deltaLocal) * glm::vec2(glm::abs(deltaLocal.x) > closest.size * .1f, glm::abs(deltaLocal.y) > closest.size * .1f);
 
     if (rot_snap){
-        target.normal = closest.normal;
+        float zAlign = glm::dot(target.normal, closest.normal);
+        float xAlign = glm::dot(target.normal, planeRight);
+        float yAlign = glm::dot(target.normal, planeUp);
+        glm::vec3 align = glm::vec3(xAlign, yAlign, zAlign);
+        glm::vec3 alignCheck = glm::abs(align);
+        glm::vec3 alignSign = glm::sign(align);
+        if (alignCheck.z > alignCheck.x && alignCheck.z > alignCheck.y) {target.normal = closest.normal;} 
+        else if (alignCheck.x > alignCheck.y) {target.normal = planeRight * alignSign.x;}
+        else {target.normal = planeUp * alignSign.y;}
     }
 
     glm::vec3 planeUpTarget, planeRightTarget;
@@ -242,6 +259,13 @@ void GUIRender::UpdateInput(GLFWwindow* window){
             WorldStorage::removeElement(removePreviousElementID);
             WorldStorage::addElement(element);
         }
+
+        if ((glfwGetKey(window, GLFW_KEY_R) || plane_removed) && plane_cooldown <= 0.0f){
+            WorldStorage::removeElement(removePreviousElementID);
+        }
+
+        if (glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS) {rot_snap = !rot_snap;}
+        if (glfwGetKey(window, GLFW_KEY_V) == GLFW_PRESS) {pos_snap = !pos_snap;}
     }
 
     if(plane_cooldown > 0.0f){
@@ -284,15 +308,17 @@ void GUIRender::DrawGUI(){
 
         ImGui::DragFloat("Plane size", &plane_size, 0.01f);
 
-        if(ImGui::Button("Add plane")){
+        if(ImGui::Button(use_alternate_controls? "Add plane (s)" : "Add plane (e)")){
            plane_placed = true;
         }
+
+        if (ImGui::Button("Remove plane (r)")) {plane_removed = true;}
 
         ImGui::DragFloat("Plane placement cooldown", &plane_cooldown_max, 0.001f);
 
         ImGui::Checkbox("Use alternate control scheme", &use_alternate_controls);
-        ImGui::Checkbox("Snap positions", &pos_snap);
-        ImGui::Checkbox("Snap rotation", &rot_snap);
+        ImGui::Checkbox("Snap positions (v)", &pos_snap);
+        ImGui::Checkbox("Snap rotation (c)", &rot_snap);
         ImGui::Checkbox("Demo scene", &data.demoRender);
 
         ImGui::End();

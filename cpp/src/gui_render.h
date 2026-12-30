@@ -45,6 +45,7 @@ private:
     static void update_cam_basis();
     static bool use_alternate_controls;
     static bool plane_placed;
+    static bool plane_removed;
     static float plane_size;
     static float plane_cooldown;
     static float plane_cooldown_max;

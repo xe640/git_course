@@ -4,6 +4,12 @@
 #include <memory>
 
 #include <mysql.h>
+#include "scene_types.h"
+
+struct save_record{
+    save_state worldState;
+    std::string name;
+};
 
 class Database {
 private:
