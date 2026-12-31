@@ -20,6 +20,10 @@ float GUIRender::plane_cooldown = 0.0f;
 float GUIRender::plane_cooldown_max = 0.3f;
 bool GUIRender::pos_snap = false;
 bool GUIRender::rot_snap = false;
+bool GUIRender::explorer_is_open = false;
+std::vector<file> GUIRender::file_display_list;
+int GUIRender::selected_file;
+file GUIRender::current_file = {"", fs::path(), ""};
 
 gui_data GUIRender::data = {
     ImVec2(.0f, .0f),
@@ -54,6 +58,7 @@ void GUIRender::Initialize(float mainScale, GLFWwindow* window, const char* glsl
 
     data.ui_lines = new line_list_ui();
     data.ui_lines->numLines = 0;
+    file_display_list.reserve(64);
 }
 
 plane GUIRender::snapPlacePos(plane target, int& removePreviousID){
@@ -321,7 +326,79 @@ void GUIRender::DrawGUI(){
         ImGui::Checkbox("Snap rotation (c)", &rot_snap);
         ImGui::Checkbox("Demo scene", &data.demoRender);
 
+        if (ImGui::Button("Save / load")) {explorer_is_open = true;}
+        if (explorer_is_open) {open_explorer(&explorer_is_open);}
+
         ImGui::End();
+    }
+}
+
+void GUIRender::open_explorer(bool* isOpen){
+    ImGui::SetNextWindowBgAlpha(0.35f); // Transparent background
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if(ImGui::Begin("Save browser", isOpen, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)){
+        //TODO: add list from database
+
+        if (ImGui::InputText("Filepath", &current_file.path_string) || ImGui::IsItemClicked()){
+            ImGui::OpenPopup("filelist");
+            
+            current_file.path = fs::path(current_file.path_string);
+            if (fs::exists(current_file.path)){
+                refresh_file_list(current_file.path);
+            } else if (current_file.path_string.empty()){
+                refresh_file_list(fs::current_path());
+                current_file = file{"", fs::current_path(), fs::current_path().string()};
+            }
+            selected_file = -1;
+        }
+        if (ImGui::BeginPopup("filelist", ImGuiWindowFlags_AlwaysAutoResize)){
+            if (ImGui::IsWindowAppearing()) {ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());}
+            if (ImGui::Button("<-") && fs::exists(current_file.path)){
+                current_file.path_string = current_file.path.parent_path().string();
+                current_file.path = current_file.path.parent_path();
+                refresh_file_list(current_file.path);
+            }
+            if (fs::exists(current_file.path)){
+                const char* displaynames[file_display_list.size()];
+                for (size_t i = 0; i < file_display_list.size(); i++)
+                {
+                    displaynames[i] = file_display_list[i].name.c_str();
+                }
+                
+                ImGui::ListBox("##file_list", &selected_file, displaynames, IM_COUNTOF(displaynames), ImMin(16, IM_COUNTOF(displaynames)));
+                if (selected_file >= 0 &&
+                    static_cast<size_t>(selected_file) < file_display_list.size()) {
+                    current_file = file_display_list[selected_file];
+                    if (fs::is_directory(current_file.path)) {
+                        refresh_file_list(current_file.path);
+                        selected_file = -1;
+                    }
+                }
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::BeginGroup();
+        ImGui::Button("Load"); ImGui::Button("Save");
+        ImGui::EndGroup();
+    }
+    ImGui::End();
+}
+
+void GUIRender::refresh_file_list(fs::path directory){
+    if (!fs::exists(directory)) {return;}
+    file_display_list.clear();
+    file_display_list.reserve(64);
+    if (!fs::is_directory(directory)){
+        file_display_list.push_back(file{directory.filename().string(), directory, directory.string()});
+        return;
+    }
+
+    for (const fs::directory_entry& dirFile : fs::directory_iterator(directory)){
+        if (dirFile.is_directory()){
+            file_display_list.push_back(file{dirFile.path().filename().string() + "/", dirFile.path(), dirFile.path().string()});
+        } else {
+            file_display_list.push_back(file{dirFile.path().filename().string(), dirFile.path(), dirFile.path().string()});
+        }
     }
 }
 

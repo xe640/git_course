@@ -3,9 +3,13 @@
 
 #include <iostream>
 #include <stdio.h>
+#include <filesystem>
+#include<string>
 
 #include "../include/GLFW/glfw3.h"
 #include "../include/imgui/imgui.h"
+#include "../include/imgui/imgui_internal.h"
+#include "../include/imgui/imgui_stdlib.h"
 #include "../include/imgui/imgui_impl_glfw.h"
 #include "../include/imgui/imgui_impl_opengl3.h"
 #include "../include/GLM/glm.hpp"
@@ -13,6 +17,8 @@
 #include "../include/GLM/gtc/type_ptr.hpp"
 #include "world_storage.h"
 #include "render_list_gen.h"
+
+namespace fs = std::filesystem;
 
 struct gui_data {
     ImVec2 cameraYawPitch;
@@ -25,6 +31,12 @@ struct gui_data {
     bool demoRender;
     glm::vec3 camPos;
     line_list_ui* ui_lines;
+};
+
+struct file{
+    std::string name;
+    fs::path path;
+    std::string path_string;
 };
 
 class GUIRender
@@ -52,6 +64,12 @@ private:
     static plane snapPlacePos(plane target, int& removePrevious);
     static bool pos_snap;
     static bool rot_snap;
+    static bool explorer_is_open;
+    static void open_explorer(bool* isOpen);
+    static std::vector<file> file_display_list;
+    static file current_file;
+    static void refresh_file_list(fs::path directory);
+    static int selected_file;
 public:
     static gui_data data;
 

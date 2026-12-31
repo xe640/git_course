@@ -13,10 +13,10 @@ struct save_record{
 
 class Database {
 private:
-    std::unique_ptr<MYSQL, decltype(&mysql_close)> con{nullptr, &mysql_close};
-    bool init_succesfull;
+    static std::unique_ptr<MYSQL, decltype(&mysql_close)> con;
+    static bool init_succesfull;
 public:
-    void initConnection();
+    static void initConnection();
 };
 
 #endif

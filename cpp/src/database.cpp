@@ -145,6 +145,9 @@ std::pair<std::string, unsigned> parse_endpoint(const std::string& endpoint) {
 
 } // namespace
 
+std::unique_ptr<MYSQL, decltype(&mysql_close)> Database::con = {nullptr, &mysql_close};
+bool Database::init_succesfull = false;
+
 void Database::initConnection() {
     init_succesfull = false;
     try {

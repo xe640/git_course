@@ -27,8 +27,7 @@ int main(int argc, char **argv) {
     }
 
     std::cout << "Progam start" << std::endl;
-    Database* db = new Database();
-    db->initConnection();
+    Database::initConnection();
 
     glfwInit();
 
