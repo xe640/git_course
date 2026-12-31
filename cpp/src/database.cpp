@@ -5,13 +5,61 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
 namespace {
+
+using mysql_init_function = MYSQL* (STDCALL *)(MYSQL*);
+using mysql_options_function = int (STDCALL *)(MYSQL*, enum mysql_option, const void*);
+using mysql_real_connect_function = MYSQL* (STDCALL *)(
+    MYSQL*, const char*, const char*, const char*, const char*, unsigned int,
+    const char*, unsigned long);
+using mysql_error_function = const char* (STDCALL *)(MYSQL*);
+
+HMODULE mariadb_library = nullptr;
+mysql_init_function mariadb_init = nullptr;
+mysql_options_function mariadb_options = nullptr;
+mysql_real_connect_function mariadb_real_connect = nullptr;
+mysql_error_function mariadb_error = nullptr;
+mysql_close_function mariadb_close = nullptr;
+
+template <typename Function>
+Function load_symbol(const char* name) {
+    const FARPROC symbol = GetProcAddress(mariadb_library, name);
+    if (!symbol) {
+        throw std::runtime_error(std::string("MariaDB client DLL is missing symbol: ") + name);
+    }
+    return reinterpret_cast<Function>(symbol);
+}
+
+bool load_mariadb_client() {
+    if (!mariadb_library) {
+        mariadb_library = LoadLibraryW(L"libmariadb.dll");
+        if (!mariadb_library) {
+            std::cout << "MariaDB client DLL unavailable; database initialization skipped."
+                      << std::endl;
+            return false;
+        }
+
+        mariadb_init = load_symbol<mysql_init_function>("mysql_init");
+        mariadb_options = load_symbol<mysql_options_function>("mysql_options");
+        mariadb_real_connect =
+            load_symbol<mysql_real_connect_function>("mysql_real_connect");
+        mariadb_error = load_symbol<mysql_error_function>("mysql_error");
+        mariadb_close = load_symbol<mysql_close_function>("mysql_close");
+    }
+    return true;
+}
 
 struct database_config {
     std::string ip;
@@ -145,31 +193,36 @@ std::pair<std::string, unsigned> parse_endpoint(const std::string& endpoint) {
 
 } // namespace
 
-std::unique_ptr<MYSQL, decltype(&mysql_close)> Database::con = {nullptr, &mysql_close};
+mysql_connection Database::con{nullptr, nullptr};
 bool Database::init_succesfull = false;
 
 void Database::initConnection() {
     init_succesfull = false;
     try {
+        if (!load_mariadb_client()) {
+            return;
+        }
+
         const database_config config = read_config();
         const auto endpoint = parse_endpoint(config.ip);
 
-        std::unique_ptr<MYSQL, decltype(&mysql_close)> connection(mysql_init(nullptr), &mysql_close);
+        mysql_connection connection(mariadb_init(nullptr), mariadb_close);
         if (!connection) {
             throw std::runtime_error("Failed to initialize the MariaDB client connection");
         }
         my_bool enableSsl = 0;
-        if (mysql_options(connection.get(), MYSQL_OPT_SSL_ENFORCE, &enableSsl) != 0) {
+        if (mariadb_options(connection.get(), MYSQL_OPT_SSL_ENFORCE, &enableSsl) != 0) {
             throw std::runtime_error(
-                std::string("Failed to make TLS optional: ") + mysql_error(connection.get()));
+                std::string("Failed to make TLS optional: ") + mariadb_error(connection.get()));
         }
         my_bool verifySslServer = 0;
-        if (mysql_options(connection.get(), MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verifySslServer) != 0) {
+        if (mariadb_options(
+                connection.get(), MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verifySslServer) != 0) {
             throw std::runtime_error(
                 std::string("Failed to disable TLS certificate verification: ") +
-                mysql_error(connection.get()));
+                mariadb_error(connection.get()));
         }
-        if (!mysql_real_connect(
+        if (!mariadb_real_connect(
                 connection.get(),
                 endpoint.first.c_str(),
                 config.username.c_str(),
@@ -179,12 +232,13 @@ void Database::initConnection() {
                 nullptr,
                 0)) {
             throw std::runtime_error(
-                std::string("Database connection failed: ") + mysql_error(connection.get()));
+                std::string("Database connection failed: ") + mariadb_error(connection.get()));
         }
 
         con = std::move(connection);
         init_succesfull = true;
-    } catch (std::runtime_error e){
-        std::cout << "Database connection failed, saving and reading from db will be unavailable" << std::endl;
+    } catch (const std::exception& error) {
+        std::cout << "Database connection failed; database features are unavailable: "
+                  << error.what() << std::endl;
     }
 }
