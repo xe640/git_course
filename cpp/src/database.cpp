@@ -146,36 +146,42 @@ std::pair<std::string, unsigned> parse_endpoint(const std::string& endpoint) {
 } // namespace
 
 void Database::initConnection() {
-    const database_config config = read_config();
-    const auto endpoint = parse_endpoint(config.ip);
+    init_succesfull = false;
+    try {
+        const database_config config = read_config();
+        const auto endpoint = parse_endpoint(config.ip);
 
-    std::unique_ptr<MYSQL, decltype(&mysql_close)> connection(mysql_init(nullptr), &mysql_close);
-    if (!connection) {
-        throw std::runtime_error("Failed to initialize the MariaDB client connection");
-    }
-    my_bool enableSsl = 0;
-    if (mysql_options(connection.get(), MYSQL_OPT_SSL_ENFORCE, &enableSsl) != 0) {
-        throw std::runtime_error(
-            std::string("Failed to make TLS optional: ") + mysql_error(connection.get()));
-    }
-    my_bool verifySslServer = 0;
-    if (mysql_options(connection.get(), MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verifySslServer) != 0) {
-        throw std::runtime_error(
-            std::string("Failed to disable TLS certificate verification: ") +
-            mysql_error(connection.get()));
-    }
-    if (!mysql_real_connect(
-            connection.get(),
-            endpoint.first.c_str(),
-            config.username.c_str(),
-            config.password.c_str(),
-            config.schema.c_str(),
-            endpoint.second,
-            nullptr,
-            0)) {
-        throw std::runtime_error(
-            std::string("Database connection failed: ") + mysql_error(connection.get()));
-    }
+        std::unique_ptr<MYSQL, decltype(&mysql_close)> connection(mysql_init(nullptr), &mysql_close);
+        if (!connection) {
+            throw std::runtime_error("Failed to initialize the MariaDB client connection");
+        }
+        my_bool enableSsl = 0;
+        if (mysql_options(connection.get(), MYSQL_OPT_SSL_ENFORCE, &enableSsl) != 0) {
+            throw std::runtime_error(
+                std::string("Failed to make TLS optional: ") + mysql_error(connection.get()));
+        }
+        my_bool verifySslServer = 0;
+        if (mysql_options(connection.get(), MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verifySslServer) != 0) {
+            throw std::runtime_error(
+                std::string("Failed to disable TLS certificate verification: ") +
+                mysql_error(connection.get()));
+        }
+        if (!mysql_real_connect(
+                connection.get(),
+                endpoint.first.c_str(),
+                config.username.c_str(),
+                config.password.c_str(),
+                config.schema.c_str(),
+                endpoint.second,
+                nullptr,
+                0)) {
+            throw std::runtime_error(
+                std::string("Database connection failed: ") + mysql_error(connection.get()));
+        }
 
-    con = std::move(connection);
+        con = std::move(connection);
+        init_succesfull = true;
+    } catch (std::runtime_error e){
+        std::cout << "Database connection failed, saving and reading from db will be unavailable" << std::endl;
+    }
 }
