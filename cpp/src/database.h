@@ -1,13 +1,18 @@
 #ifndef DATABASE
 #define DATABASE
 
+#include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include <mysql.h>
 #include "scene_types.h"
 
 using mysql_close_function = void (STDCALL *)(MYSQL*);
 using mysql_connection = std::unique_ptr<MYSQL, mysql_close_function>;
+using mysql_stmt_close_function = my_bool (STDCALL *)(MYSQL_STMT*);
+using mysql_statement = std::unique_ptr<MYSQL_STMT, mysql_stmt_close_function>;
 
 struct save_record{
     save_state worldState;
@@ -18,8 +23,32 @@ class Database {
 private:
     static mysql_connection con;
     static bool init_succesfull;
+    static bool hasColumn(const std::string& table, const std::string& column);
 public:
     static void initConnection();
+    static bool isAvailable();
+    static std::vector<save_record> getSaves();
+    static mysql_statement prepareStatement(const std::string& query);
+    static bool executeStatement(MYSQL_STMT* statement, MYSQL_BIND* parameters = nullptr);
+    static void printStatementError(MYSQL_STMT* statement, const std::string& operation);
+    static MYSQL_BIND initStringBind(
+        std::string& value,
+        unsigned long& length,
+        unsigned long resultBufferSize = 0,
+        my_bool* isNull = nullptr,
+        my_bool* error = nullptr);
+    static MYSQL_BIND initLongLongBind(long long& value);
+    static MYSQL_BIND initLongLongBind(unsigned long long& value);
+    static MYSQL_BIND initBlobBind(
+        std::vector<uint8_t>& value,
+        unsigned long& length,
+        my_bool* isNull = nullptr,
+        my_bool* error = nullptr);
+    static MYSQL_BIND initSaveStateBind(
+        const save_state& state,
+        std::vector<uint8_t>& serialized,
+        unsigned long& length);
+    static void preparedStatementExample(const std::string& firstName);
 };
 
 #endif
