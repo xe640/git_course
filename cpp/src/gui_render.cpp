@@ -24,7 +24,7 @@ bool GUIRender::last_pos_snap_press = false;
 bool GUIRender::last_rot_snap_press = false;
 bool GUIRender::explorer_is_open = false;
 std::vector<file> GUIRender::file_display_list;
-std::vector<std::string> GUIRender::record_name_list;
+std::vector<save_record> GUIRender::record_name_list;
 int GUIRender::selected_file;
 int GUIRender::selected_record;
 file GUIRender::current_file = {"", fs::path(), ""};
@@ -360,15 +360,47 @@ void GUIRender::open_explorer(bool* isOpen){
             if (ImGui::Button("Refresh")) {refresh_record_list();}
             ImGui::PopItemWidth();
 
-            const char* displaynames[record_name_list.size()];
-            for (size_t i = 0; i < record_name_list.size(); i++)
-            {
-                displaynames[i] = record_name_list[i].c_str();
+            std::vector<std::string> displayNames;
+            displayNames.reserve(record_name_list.size());
+            float listWidth = 0.0f;
+            for (const save_record& record : record_name_list) {
+                std::string displayName = record.name;
+                if (record.saveTime) {
+                    if (const char* formattedTime = std::ctime(&record.saveTime)) {
+                        displayName.append(" | ").append(formattedTime);
+                        if (!displayName.empty() && displayName.back() == '\n') {
+                            displayName.pop_back();
+                        }
+                    }
+                }
+                listWidth = ImMax(listWidth, ImGui::CalcTextSize(displayName.c_str()).x);
+                displayNames.push_back(std::move(displayName));
             }
 
-            if (ImGui::ListBox("##record_list", &selected_record, displaynames, IM_COUNTOF(displaynames), ImMin(25, IM_COUNTOF(displaynames)))){
-                selected_file = -1;
-                if (selected_record >= 0 && static_cast<size_t>(selected_record) < record_name_list.size()) {current_record = record_name_list[selected_record];}
+            std::vector<const char*> displayNamePointers;
+            displayNamePointers.reserve(displayNames.size());
+            for (const std::string& displayName : displayNames) {
+                displayNamePointers.push_back(displayName.c_str());
+            }
+
+            if (!displayNamePointers.empty()) {
+                listWidth += ImGui::GetStyle().FramePadding.x * 2.0f;
+                ImGui::SetNextItemWidth(listWidth);
+                if (ImGui::ListBox(
+                        "##record_list",
+                        &selected_record,
+                        displayNamePointers.data(),
+                        static_cast<int>(displayNamePointers.size()),
+                        ImMin(25, static_cast<int>(displayNamePointers.size())))) {
+                    selected_file = -1;
+                    if (selected_record >= 0 &&
+                        static_cast<size_t>(selected_record) < record_name_list.size()) {
+                        current_record = record_name_list[selected_record].name;
+                    }
+                }
+            } else {
+                selected_record = -1;
+                ImGui::TextUnformatted("No database saves");
             }
 
             if (!db_err_msg.empty()){

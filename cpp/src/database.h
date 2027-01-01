@@ -20,7 +20,6 @@ using mysql_stmt_close_function = my_bool (STDCALL *)(MYSQL_STMT*);
 using mysql_statement = std::unique_ptr<MYSQL_STMT, mysql_stmt_close_function>;
 
 struct save_record{
-    save_state worldState;
     std::string name;
     std::time_t saveTime;
 };
@@ -34,7 +33,7 @@ private:
 public:
     static void initConnection();
     static bool isAvailable();
-    static std::vector<std::string> getSavesNameList(std::string* message = nullptr);
+    static std::vector<save_record> getSavesNameList(std::string* message = nullptr);
     static save_state* getSaveByName(
         const std::string& name,
         std::string* message = nullptr);

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <filesystem>
 #include<string>
+#include<ctime>
 
 #include "../include/GLFW/glfw3.h"
 #include "../include/imgui/imgui.h"
@@ -70,7 +71,7 @@ private:
     static bool explorer_is_open;
     static void open_explorer(bool* isOpen);
     static std::vector<file> file_display_list;
-    static std::vector<std::string> record_name_list;
+    static std::vector<save_record> record_name_list;
     static file current_file;
     static std::string current_record;
     static void refresh_file_list(fs::path directory);

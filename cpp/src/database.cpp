@@ -307,7 +307,7 @@ void Database::initConnection() {
         feature_flag_date_column = hasColumn("saves", "date");
         if(feature_flag_date_column && config.date_migration_flag){
             mysql_statement statement = prepareStatement(
-                "UPDATE saves SET date = CURRENT_TIMESTAMP"
+                "UPDATE saves SET date = NOW() "
                 "WHERE date IS NULL;");
 
             if (!statement) {
@@ -549,8 +549,8 @@ void Database::printStatementError(MYSQL_STMT* statement, const std::string& ope
               << std::endl;
 }
 
-std::vector<std::string> Database::getSavesNameList(std::string* message) {
-    std::vector<std::string> saves;
+std::vector<save_record> Database::getSavesNameList(std::string* message) {
+    std::vector<save_record> saves;
     if (message) {
         message->clear();
     }
@@ -564,8 +564,8 @@ std::vector<std::string> Database::getSavesNameList(std::string* message) {
     }
 
     mysql_statement statement = feature_flag_date_column
-        ? prepareStatement("SELECT name, UNIX_TIMESTAMP(date) FROM saves")
-        : prepareStatement("SELECT name FROM saves");
+        ? prepareStatement("SELECT name, UNIX_TIMESTAMP(date) FROM saves ORDER BY date DESC;")
+        : prepareStatement("SELECT name FROM saves;");
     if (!statement || !executeStatement(statement.get())) {
         if (message) {
             *message = "Could not retrieve save names";
@@ -629,14 +629,12 @@ std::vector<std::string> Database::getSavesNameList(std::string* message) {
             }
             continue;
         }
-        std::string base = std::string(nameBuffer.data(), nameLength);
+        std::string name = std::string(nameBuffer.data(), nameLength);
+        std::time_t date;
         if (feature_flag_date_column && !timeIsNull && !timeIsError) {
-            const std::time_t date = static_cast<std::time_t>(timestampResult);
-            if (const char* formattedDate = std::ctime(&date)) {
-                base.append(" | ").append(formattedDate);
-            }
+            date = static_cast<std::time_t>(timestampResult);    
         }
-        saves.push_back(base);
+        saves.push_back(save_record{name, date});
     }
     if (message && message->empty()) {
         *message = saves.empty() ? "No saves found" : "Save names loaded";
@@ -762,13 +760,11 @@ save_state* Database::getSaveByName(
     }
 
     try {
-        save_record record;
-        record.name.assign(nameBuffer.data(), nameLength);
-        record.worldState = save_state::deserialize(serialized);
+        save_state state = save_state::deserialize(serialized);
         if (message) {
             *message = "Save loaded";
         }
-        return new save_state(std::move(record.worldState));
+        return new save_state(std::move(state));
     } catch (const std::exception& error) {
         std::cout << "Skipping invalid save row: " << error.what() << std::endl;
         if (message) {
