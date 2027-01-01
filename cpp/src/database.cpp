@@ -620,7 +620,6 @@ void FileSerializer::writeFile(fs::path fileToSave, save_state* data, std::strin
         return;
     }
 
-    fs::path temporaryDirectory;
     fs::path temporaryFile;
     const auto removeTemporaryFile = [&]() {
         std::error_code cleanupError;
@@ -630,20 +629,13 @@ void FileSerializer::writeFile(fs::path fileToSave, save_state* data, std::strin
                 *message += "; temporary file cleanup failed: " + cleanupError.message();
             }
         }
-        cleanupError.clear();
-        if (!temporaryDirectory.empty()) {
-            fs::remove(temporaryDirectory, cleanupError);
-            if (cleanupError) {
-                *message += "; temporary directory cleanup failed: " +
-                    cleanupError.message();
-            }
-        }
     };
     try {
         if (fs::is_directory(fileToSave)) {
             *message = "No file name given or invalid path";
             return;
         }
+
         fileToSave.replace_extension(".ws");
         const fs::path target = fs::absolute(fileToSave);
         const fs::path parent = target.parent_path();
@@ -658,22 +650,7 @@ void FileSerializer::writeFile(fs::path fileToSave, save_state* data, std::strin
             return;
         }
 
-        const auto timestamp = std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
-        for (unsigned int attempt = 0; ; ++attempt) {
-            fs::path candidateDirectory = parent / target.filename();
-            candidateDirectory += ".tmp-" + std::to_string(timestamp) + "-" +
-                std::to_string(attempt);
-            if (fs::create_directory(candidateDirectory)) {
-                temporaryDirectory = std::move(candidateDirectory);
-                break;
-            }
-            if (attempt == std::numeric_limits<unsigned int>::max()) {
-                *message = "Could not create a unique temporary save directory";
-                return;
-            }
-        }
-        temporaryFile = temporaryDirectory / target.filename();
+        temporaryFile = fs::path(target).replace_extension(".wst");
 
         std::ofstream file(temporaryFile, std::ios::binary | std::ios::out | std::ios::trunc);
         if (!file.is_open()) {
@@ -696,7 +673,6 @@ void FileSerializer::writeFile(fs::path fileToSave, save_state* data, std::strin
         if (!file) {
             *message = "Failed to close the temporary save file";
             removeTemporaryFile();
-            return;
         }
 
         std::error_code renameError;
