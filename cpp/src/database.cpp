@@ -105,6 +105,7 @@ struct database_config {
     std::string username;
     std::string schema;
     std::string password;
+    bool date_migration_flag;
 };
 
 std::string trim(const std::string& value) {
@@ -168,17 +169,21 @@ database_config read_config() {
         throw std::runtime_error("Failed while reading " + selectedPath.string());
     }
 
-    const std::array<const char*, 4> requiredKeys = {
-        "ip", "username", "schema", "passwd"
-    };
-    for (const char* key : requiredKeys) {
+    std::vector<std::string> requiredKeys;
+    requiredKeys.push_back("ip");
+    requiredKeys.push_back("username");
+    requiredKeys.push_back("schema");
+    requiredKeys.push_back("passwd");
+    
+    for (std::string key : requiredKeys) {
         if (values.find(key) == values.end()) {
             throw std::runtime_error(std::string("Missing database config key: ") + key);
         }
     }
+    requiredKeys.push_back("migrate_dates");
     for (const auto& entry : values) {
         bool recognized = false;
-        for (const char* key : requiredKeys) {
+        for (std::string key : requiredKeys) {
             if (entry.first == key) {
                 recognized = true;
                 break;
@@ -197,11 +202,12 @@ database_config read_config() {
         values["ip"],
         values["username"],
         values["schema"],
-        values["passwd"]
+        values["passwd"],
+        values["migrate_dates"] == "true"
     };
 }
 
-std::pair<std::string, unsigned> parse_endpoint(const std::string& endpoint) {
+std::pair<std::string, unsigned> parse_database_endpoint(const std::string& endpoint) {
     const std::string prefix = "tcp://";
     if (endpoint.compare(0, prefix.size(), prefix) != 0) {
         throw std::runtime_error("Database config ip must use tcp://host:port");
@@ -245,7 +251,7 @@ void Database::initConnection() {
         }
 
         const database_config config = read_config();
-        const auto endpoint = parse_endpoint(config.ip);
+        const auto endpoint = parse_database_endpoint(config.ip);
 
         mysql_connection connection(mariadb_init(nullptr), mariadb_close);
         if (!connection) {
@@ -299,6 +305,18 @@ void Database::initConnection() {
         }
 
         feature_flag_date_column = hasColumn("saves", "date");
+        if(feature_flag_date_column && config.date_migration_flag){
+            mysql_statement statement = prepareStatement(
+                "UPDATE saves SET date = CURRENT_TIMESTAMP"
+                "WHERE date IS NULL;");
+
+            if (!statement) {
+                std::cout << "Failed to update null dates" << std::endl;
+            }
+            if (!executeStatement(statement.get(), nullptr)) {
+                std::cout << "Failed to update null dates" << std::endl;
+            }
+        }
 
         init_succesfull = true;
     } catch (const std::exception& error) {
