@@ -234,9 +234,11 @@ std::pair<std::string, unsigned> parse_endpoint(const std::string& endpoint) {
 
 mysql_connection Database::con{nullptr, nullptr};
 bool Database::init_succesfull = false;
+bool Database::feature_flag_date_column = false;
 
 void Database::initConnection() {
     init_succesfull = false;
+    feature_flag_date_column = false;
     try {
         if (!load_mariadb_client()) {
             return;
@@ -279,7 +281,8 @@ void Database::initConnection() {
         mysql_statement statement = prepareStatement(
             "CREATE TABLE IF NOT EXISTS saves ("
             "name VARCHAR(128) NOT NULL PRIMARY KEY,"
-            "data BLOB"
+            "data BLOB,"
+            "date TIMESTAMP NULL DEFAULT NULL"
             ")");
         if (!statement) {
             return;
@@ -294,6 +297,8 @@ void Database::initConnection() {
                       << std::endl;
             return;
         }
+
+        feature_flag_date_column = hasColumn("saves", "date");
 
         init_succesfull = true;
     } catch (const std::exception& error) {
@@ -430,6 +435,65 @@ MYSQL_BIND Database::initLongLongBind(unsigned long long& value) {
     return bind;
 }
 
+MYSQL_BIND Database::initDateTimeBind(std::time_t value, MYSQL_TIME& storage) {
+    const std::tm* localTime = std::localtime(&value);
+    if (localTime == nullptr) {
+        throw std::invalid_argument("Timestamp cannot be converted to local date/time");
+    }
+
+    storage = {};
+    storage.year = static_cast<unsigned int>(localTime->tm_year + 1900);
+    storage.month = static_cast<unsigned int>(localTime->tm_mon + 1);
+    storage.day = static_cast<unsigned int>(localTime->tm_mday);
+    storage.hour = static_cast<unsigned int>(localTime->tm_hour);
+    storage.minute = static_cast<unsigned int>(localTime->tm_min);
+    storage.second = static_cast<unsigned int>(localTime->tm_sec);
+    storage.time_type = MYSQL_TIMESTAMP_DATETIME;
+    return initDateTimeBind(storage);
+}
+
+MYSQL_BIND Database::initDateTimeBind(
+    MYSQL_TIME& storage,
+    my_bool* isNull,
+    my_bool* error) {
+    MYSQL_BIND bind{};
+    bind.buffer_type = MYSQL_TYPE_DATETIME;
+    bind.buffer = &storage;
+    bind.buffer_length = sizeof(storage);
+    bind.is_null = isNull;
+    bind.error = error;
+    return bind;
+}
+
+std::time_t Database::dateTimeToTimeT(const MYSQL_TIME& value) {
+    if (value.time_type != MYSQL_TIMESTAMP_DATETIME &&
+        value.time_type != MYSQL_TIMESTAMP_DATE) {
+        throw std::invalid_argument("MariaDB value is not a date/time");
+    }
+
+    std::tm localTime{};
+    localTime.tm_year = static_cast<int>(value.year) - 1900;
+    localTime.tm_mon = static_cast<int>(value.month) - 1;
+    localTime.tm_mday = static_cast<int>(value.day);
+    localTime.tm_hour = static_cast<int>(value.hour);
+    localTime.tm_min = static_cast<int>(value.minute);
+    localTime.tm_sec = static_cast<int>(value.second);
+    localTime.tm_isdst = -1;
+
+    const std::time_t timestamp = std::mktime(&localTime);
+    const std::tm* normalizedTime = std::localtime(&timestamp);
+    if (normalizedTime == nullptr ||
+        normalizedTime->tm_year != static_cast<int>(value.year) - 1900 ||
+        normalizedTime->tm_mon != static_cast<int>(value.month) - 1 ||
+        normalizedTime->tm_mday != static_cast<int>(value.day) ||
+        normalizedTime->tm_hour != static_cast<int>(value.hour) ||
+        normalizedTime->tm_min != static_cast<int>(value.minute) ||
+        normalizedTime->tm_sec != static_cast<int>(value.second)) {
+        throw std::invalid_argument("MariaDB date/time cannot be converted to std::time_t");
+    }
+    return timestamp;
+}
+
 MYSQL_BIND Database::initBlobBind(
     std::vector<uint8_t>& value,
     unsigned long& length,
@@ -481,7 +545,9 @@ std::vector<std::string> Database::getSavesNameList(std::string* message) {
         return saves;
     }
 
-    mysql_statement statement = prepareStatement("SELECT name FROM saves");
+    mysql_statement statement = feature_flag_date_column
+        ? prepareStatement("SELECT name, UNIX_TIMESTAMP(date) FROM saves")
+        : prepareStatement("SELECT name FROM saves");
     if (!statement || !executeStatement(statement.get())) {
         if (message) {
             *message = "Could not retrieve save names";
@@ -495,8 +561,16 @@ std::vector<std::string> Database::getSavesNameList(std::string* message) {
     my_bool nameTruncated = 0;
     MYSQL_BIND nameResult = initStringBind(
         nameBuffer, nameLength, 256, &nameIsNull, &nameTruncated);
+    unsigned long long timestampResult = 0;
+    my_bool timeIsNull = 0;
+    my_bool timeIsError = 0;
+    MYSQL_BIND timestampBind = initLongLongBind(timestampResult);
+    timestampBind.is_null = &timeIsNull;
+    timestampBind.error = &timeIsError;
+    MYSQL_BIND results[] = {nameResult, timestampBind};
 
-    if (mariadb_stmt_bind_result(statement.get(), &nameResult) != 0) {
+    if (mariadb_stmt_bind_result(
+            statement.get(), feature_flag_date_column ? results : &nameResult) != 0) {
         printStatementError(statement.get(), "Error binding save results");
         if (message) {
             *message = "Could not read save names";
@@ -507,6 +581,8 @@ std::vector<std::string> Database::getSavesNameList(std::string* message) {
     for (;;) {
         nameIsNull = 0;
         nameTruncated = 0;
+        timeIsNull = 0;
+        timeIsError = 0;
         
         const int fetchStatus = mariadb_stmt_fetch(statement.get());
         if (fetchStatus == MYSQL_NO_DATA) {
@@ -535,8 +611,14 @@ std::vector<std::string> Database::getSavesNameList(std::string* message) {
             }
             continue;
         }
-        
-        saves.push_back(std::string(nameBuffer.data(), nameLength));
+        std::string base = std::string(nameBuffer.data(), nameLength);
+        if (feature_flag_date_column && !timeIsNull && !timeIsError) {
+            const std::time_t date = static_cast<std::time_t>(timestampResult);
+            if (const char* formattedDate = std::ctime(&date)) {
+                base.append(" | ").append(formattedDate);
+            }
+        }
+        saves.push_back(base);
     }
     if (message && message->empty()) {
         *message = saves.empty() ? "No saves found" : "Save names loaded";
@@ -709,20 +791,27 @@ void Database::saveToDB(
 
     try {
         mysql_statement statement = prepareStatement(
+            !feature_flag_date_column?
             "INSERT INTO saves (name, data) VALUES (?, ?) "
-            "ON DUPLICATE KEY UPDATE data = VALUES(data)");
+            "ON DUPLICATE KEY UPDATE data = VALUES(data);"
+            : "INSERT INTO saves (name, data, date) VALUES (?, ?, FROM_UNIXTIME(?)) "
+            "ON DUPLICATE KEY UPDATE data = VALUES(data), date = VALUES(date);");
         if (!statement) {
             fail("Could not prepare the save statement");
             return;
         }
 
         unsigned long nameLength = 0;
-        MYSQL_BIND parameters[2]{};
+        MYSQL_BIND parameters[3]{};
         parameters[0] = initStringBind(name, nameLength);
 
         std::vector<uint8_t> serialized;
         unsigned long dataLength = 0;
         parameters[1] = initSaveStateBind(*ownedData, serialized, dataLength);
+        if (feature_flag_date_column){
+            long long timestamp = static_cast<long long>(std::time(nullptr));
+            parameters[2] = initLongLongBind(timestamp);
+        }
 
         if (!executeStatement(statement.get(), parameters)) {
             fail("Could not write save data to the database");

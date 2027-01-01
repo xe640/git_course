@@ -7,6 +7,7 @@
 #include <vector>
 #include <filesystem>
 #include <fstream>
+#include <ctime>
 
 #include <mysql.h>
 #include "scene_types.h"
@@ -21,6 +22,7 @@ using mysql_statement = std::unique_ptr<MYSQL_STMT, mysql_stmt_close_function>;
 struct save_record{
     save_state worldState;
     std::string name;
+    std::time_t saveTime;
 };
 
 class Database {
@@ -28,6 +30,7 @@ private:
     static mysql_connection con;
     static bool init_succesfull;
     static bool hasColumn(const std::string& table, const std::string& column);
+    static bool feature_flag_date_column;
 public:
     static void initConnection();
     static bool isAvailable();
@@ -50,6 +53,12 @@ public:
         my_bool* error = nullptr);
     static MYSQL_BIND initLongLongBind(long long& value);
     static MYSQL_BIND initLongLongBind(unsigned long long& value);
+    static MYSQL_BIND initDateTimeBind(std::time_t value, MYSQL_TIME& storage);
+    static MYSQL_BIND initDateTimeBind(
+        MYSQL_TIME& storage,
+        my_bool* isNull = nullptr,
+        my_bool* error = nullptr);
+    static std::time_t dateTimeToTimeT(const MYSQL_TIME& value);
     static MYSQL_BIND initBlobBind(
         std::vector<uint8_t>& value,
         unsigned long& length,
@@ -59,7 +68,6 @@ public:
         const save_state& state,
         std::vector<uint8_t>& serialized,
         unsigned long& length);
-    static void preparedStatementExample(const std::string& firstName);
 };
 
 class FileSerializer {
