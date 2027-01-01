@@ -544,7 +544,7 @@ std::vector<std::string> Database::getSavesNameList(std::string* message) {
     return saves;
 }
 
-save_record* Database::getSaveByName(
+save_state* Database::getSaveByName(
     const std::string& name,
     std::string* message) {
     if (!isAvailable()) {
@@ -668,7 +668,7 @@ save_record* Database::getSaveByName(
         if (message) {
             *message = "Save loaded";
         }
-        return new save_record(std::move(record));
+        return new save_state(std::move(record.worldState));
     } catch (const std::exception& error) {
         std::cout << "Skipping invalid save row: " << error.what() << std::endl;
         if (message) {

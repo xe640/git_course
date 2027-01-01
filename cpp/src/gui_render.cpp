@@ -24,10 +24,13 @@ bool GUIRender::last_pos_snap_press = false;
 bool GUIRender::last_rot_snap_press = false;
 bool GUIRender::explorer_is_open = false;
 std::vector<file> GUIRender::file_display_list;
+std::vector<std::string> GUIRender::record_name_list;
 int GUIRender::selected_file;
 int GUIRender::selected_record;
 file GUIRender::current_file = {"", fs::path(), ""};
+std::string GUIRender::current_record = "";
 std::string GUIRender::file_err_msg = "";
+std::string GUIRender::db_err_msg = "";
 
 gui_data GUIRender::data = {
     ImVec2(.0f, .0f),
@@ -351,7 +354,42 @@ void GUIRender::open_explorer(bool* isOpen){
     ImGui::SetNextWindowBgAlpha(0.35f); // Transparent background
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if(ImGui::Begin("Save browser", isOpen, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)){
-        //TODO: add list from database
+        if (Database::isAvailable()){
+            if (ImGui::IsWindowAppearing()) {refresh_record_list();}
+            ImGui::PushItemWidth(-10);
+            if (ImGui::Button("Refresh")) {refresh_record_list();}
+            ImGui::PopItemWidth();
+
+            const char* displaynames[record_name_list.size()];
+            for (size_t i = 0; i < record_name_list.size(); i++)
+            {
+                displaynames[i] = record_name_list[i].c_str();
+            }
+
+            if (ImGui::ListBox("##record_list", &selected_record, displaynames, IM_COUNTOF(displaynames), ImMin(25, IM_COUNTOF(displaynames)))){
+                selected_file = -1;
+                if (selected_record >= 0 && static_cast<size_t>(selected_record) < record_name_list.size()) {current_record = record_name_list[selected_record];}
+            }
+
+            if (!db_err_msg.empty()){
+                ImGui::Text("%s", db_err_msg.c_str());
+            }
+
+            if (ImGui::InputText("Save name", &current_record) || ImGui::IsItemClicked()){
+                selected_file = -1;
+            }
+            if (ImGui::Button("Load from database")){
+                if (selected_record > -1){
+                    WorldStorage::loadFromSaveState(Database::getSaveByName(current_record, &db_err_msg));
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Save to database")){
+                if (!current_record.empty()){
+                    Database::saveToDB(current_record, WorldStorage::getSaveState(), &db_err_msg);
+                }
+            }
+        }
 
         if (ImGui::InputText("Filepath", &current_file.path_string) || ImGui::IsItemClicked()){
             ImGui::OpenPopup("filelist");
@@ -367,7 +405,8 @@ void GUIRender::open_explorer(bool* isOpen){
         }
         if (ImGui::BeginPopup("filelist", ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing)){
             if (ImGui::IsWindowAppearing()) {ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());}
-            if (ImGui::Button("<-") && fs::exists(current_file.path)){
+
+            if (ImGui::Button("<-") && fs::exists(current_file.path.parent_path())){
                 current_file.path_string = current_file.path.parent_path().string();
                 current_file.path = current_file.path.parent_path();
                 refresh_file_list(current_file.path);
@@ -423,6 +462,13 @@ void GUIRender::refresh_file_list(fs::path directory){
             file_display_list.push_back(file{dirFile.path().filename().string(), dirFile.path(), dirFile.path().string()});
         }
     }
+}
+
+void GUIRender::refresh_record_list(){
+    record_name_list.clear();
+    record_name_list = Database::getSavesNameList(&db_err_msg);
+    current_record = "";
+    selected_record = -1;
 }
 
 void GUIRender::RenderGUI(){

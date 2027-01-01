@@ -32,7 +32,7 @@ public:
     static void initConnection();
     static bool isAvailable();
     static std::vector<std::string> getSavesNameList(std::string* message = nullptr);
-    static save_record* getSaveByName(
+    static save_state* getSaveByName(
         const std::string& name,
         std::string* message = nullptr);
     static void saveToDB(
