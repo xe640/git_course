@@ -17,6 +17,7 @@
 #include "../include/GLM/gtc/type_ptr.hpp"
 #include "world_storage.h"
 #include "render_list_gen.h"
+#include "database.h"
 
 namespace fs = std::filesystem;
 
@@ -64,12 +65,15 @@ private:
     static plane snapPlacePos(plane target, int& removePrevious);
     static bool pos_snap;
     static bool rot_snap;
+    static bool last_pos_snap_press;
+    static bool last_rot_snap_press;
     static bool explorer_is_open;
     static void open_explorer(bool* isOpen);
     static std::vector<file> file_display_list;
     static file current_file;
     static void refresh_file_list(fs::path directory);
     static int selected_file;
+    static std::string file_err_msg;
 public:
     static gui_data data;
 

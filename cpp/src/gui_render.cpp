@@ -20,10 +20,13 @@ float GUIRender::plane_cooldown = 0.0f;
 float GUIRender::plane_cooldown_max = 0.3f;
 bool GUIRender::pos_snap = false;
 bool GUIRender::rot_snap = false;
+bool GUIRender::last_pos_snap_press = false;
+bool GUIRender::last_rot_snap_press = false;
 bool GUIRender::explorer_is_open = false;
 std::vector<file> GUIRender::file_display_list;
 int GUIRender::selected_file;
 file GUIRender::current_file = {"", fs::path(), ""};
+std::string GUIRender::file_err_msg = "";
 
 gui_data GUIRender::data = {
     ImVec2(.0f, .0f),
@@ -66,6 +69,14 @@ plane GUIRender::snapPlacePos(plane target, int& removePreviousID){
     const world_node& world = WorldStorage::getWorldTree();
     int closestId = world.closest(target.position);
     if(closestId == -1){
+        if (rot_snap) {
+            glm::vec3 snapSign = glm::sign(target.normal);
+            target.normal = glm::abs(target.normal);
+            glm::bvec3 dir = glm::greaterThanEqual(target.normal, glm::vec3(glm::max(target.normal.x, glm::max(target.normal.y, target.normal.z))));
+            if (dir.x) {target.normal = glm::vec3(snapSign.x, 0.0f, 0.0f);}
+            else if (dir.y) {target.normal = glm::vec3(0.0f, snapSign.y, 0.0f);}
+            else {target.normal = glm::vec3(0.0f, 0.0f, snapSign.z);}
+        }
         return target;
     }
 
@@ -269,8 +280,10 @@ void GUIRender::UpdateInput(GLFWwindow* window){
             WorldStorage::removeElement(removePreviousElementID);
         }
 
-        if (glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS) {rot_snap = !rot_snap;}
-        if (glfwGetKey(window, GLFW_KEY_V) == GLFW_PRESS) {pos_snap = !pos_snap;}
+        if (glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS && !last_rot_snap_press) {rot_snap = !rot_snap; last_rot_snap_press = true;}
+        else if (glfwGetKey(window, GLFW_KEY_C) == GLFW_RELEASE) {last_rot_snap_press = false;}
+        if (glfwGetKey(window, GLFW_KEY_V) == GLFW_PRESS && !last_pos_snap_press) {pos_snap = !pos_snap; last_pos_snap_press = true;}
+        else if (glfwGetKey(window, GLFW_KEY_V) == GLFW_RELEASE) {last_pos_snap_press = false;}
     }
 
     if(plane_cooldown > 0.0f){
@@ -326,7 +339,7 @@ void GUIRender::DrawGUI(){
         ImGui::Checkbox("Snap rotation (c)", &rot_snap);
         ImGui::Checkbox("Demo scene", &data.demoRender);
 
-        if (ImGui::Button("Save / load")) {explorer_is_open = true;}
+        if (ImGui::Button("Save / load")) {explorer_is_open = true; file_err_msg = "";}
         if (explorer_is_open) {open_explorer(&explorer_is_open);}
 
         ImGui::End();
@@ -351,7 +364,7 @@ void GUIRender::open_explorer(bool* isOpen){
             }
             selected_file = -1;
         }
-        if (ImGui::BeginPopup("filelist", ImGuiWindowFlags_AlwaysAutoResize)){
+        if (ImGui::BeginPopup("filelist", ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing)){
             if (ImGui::IsWindowAppearing()) {ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());}
             if (ImGui::Button("<-") && fs::exists(current_file.path)){
                 current_file.path_string = current_file.path.parent_path().string();
@@ -377,9 +390,18 @@ void GUIRender::open_explorer(bool* isOpen){
             }
             ImGui::EndPopup();
         }
-        ImGui::BeginGroup();
-        ImGui::Button("Load"); ImGui::Button("Save");
-        ImGui::EndGroup();
+
+        if (!file_err_msg.empty()){
+            ImGui::Text("%s", file_err_msg.c_str());
+        }
+
+        if (ImGui::Button("Load")){
+            WorldStorage::loadFromSaveState(FileSerializer::loadFile(current_file.path, &file_err_msg));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Save")){
+            FileSerializer::writeFile(current_file.path, WorldStorage::getSaveState(), &file_err_msg);
+        }
     }
     ImGui::End();
 }

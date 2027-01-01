@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -557,4 +558,158 @@ std::vector<save_record> Database::getSaves() {
         }
     }
     return saves;
+}
+
+save_state* FileSerializer::loadFile(fs::path fileToLoad, std::string* message){
+    if (fs::exists(fileToLoad) && fileToLoad.extension().string() == ".ws"){
+        std::ifstream file(fileToLoad, std::ifstream::binary | std::ios::in);
+        if (!file.is_open()) {
+            *message = "Failed reading file";
+            return nullptr;
+        }
+
+        constexpr std::size_t maxSerializedSize =
+            world_node_blob::HEADER_SIZE +
+            static_cast<std::size_t>(TREE_NODE_COUNT) * world_node_blob::ELEMENT_SIZE;
+        file.seekg(0, std::ios::end);
+        const std::streampos endPosition = file.tellg();
+        if (endPosition == std::streampos(-1)) {
+            *message = "Failed to determine file size";
+            return nullptr;
+        }
+
+        const std::streamoff fileSize = endPosition;
+        if (fileSize < 0 || static_cast<unsigned long long>(fileSize) > maxSerializedSize) {
+            *message = "Save file has an invalid size";
+            return nullptr;
+        }
+
+        std::vector<uint8_t> binary(static_cast<std::size_t>(fileSize));
+        file.seekg(0, std::ios::beg);
+        if (!binary.empty()) {
+            file.read(
+                reinterpret_cast<char*>(binary.data()),
+                static_cast<std::streamsize>(binary.size()));
+            if (!file || file.gcount() != static_cast<std::streamsize>(binary.size())) {
+                *message = "Failed reading file";
+                return nullptr;
+            }
+        }
+
+        try {
+            save_state loaded = save_state::deserialize(binary);
+            *message = "File loaded";
+            return new save_state(std::move(loaded));
+        } catch (const std::exception& error) {
+            *message = error.what();
+            return nullptr;
+        }
+    } else {
+        *message = "File does not exist or is not a .ws save file";
+        return nullptr;
+    }
+}
+
+void FileSerializer::writeFile(fs::path fileToSave, save_state* data, std::string* message){
+    std::unique_ptr<save_state> ownedData(data);
+    if (message == nullptr) {
+        return;
+    }
+    if (!ownedData || !fileToSave.has_filename()) {
+        *message = "No file name given or invalid path";
+        return;
+    }
+
+    fs::path temporaryDirectory;
+    fs::path temporaryFile;
+    const auto removeTemporaryFile = [&]() {
+        std::error_code cleanupError;
+        if (!temporaryFile.empty()) {
+            fs::remove(temporaryFile, cleanupError);
+            if (cleanupError) {
+                *message += "; temporary file cleanup failed: " + cleanupError.message();
+            }
+        }
+        cleanupError.clear();
+        if (!temporaryDirectory.empty()) {
+            fs::remove(temporaryDirectory, cleanupError);
+            if (cleanupError) {
+                *message += "; temporary directory cleanup failed: " +
+                    cleanupError.message();
+            }
+        }
+    };
+    try {
+        if (fs::is_directory(fileToSave)) {
+            *message = "No file name given or invalid path";
+            return;
+        }
+        fileToSave.replace_extension(".ws");
+        const fs::path target = fs::absolute(fileToSave);
+        const fs::path parent = target.parent_path();
+        if (!fs::exists(parent) || !fs::is_directory(parent)) {
+            *message = "Save directory does not exist";
+            return;
+        }
+
+        const std::vector<uint8_t> serialized = ownedData->serialize();
+        if (serialized.empty()) {
+            *message = "Serialization produced an empty save";
+            return;
+        }
+
+        const auto timestamp = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        for (unsigned int attempt = 0; ; ++attempt) {
+            fs::path candidateDirectory = parent / target.filename();
+            candidateDirectory += ".tmp-" + std::to_string(timestamp) + "-" +
+                std::to_string(attempt);
+            if (fs::create_directory(candidateDirectory)) {
+                temporaryDirectory = std::move(candidateDirectory);
+                break;
+            }
+            if (attempt == std::numeric_limits<unsigned int>::max()) {
+                *message = "Could not create a unique temporary save directory";
+                return;
+            }
+        }
+        temporaryFile = temporaryDirectory / target.filename();
+
+        std::ofstream file(temporaryFile, std::ios::binary | std::ios::out | std::ios::trunc);
+        if (!file.is_open()) {
+            *message = "Failed to open the temporary save file";
+            removeTemporaryFile();
+            return;
+        }
+
+        file.write(
+            reinterpret_cast<const char*>(serialized.data()),
+            static_cast<std::streamsize>(serialized.size()));
+        file.flush();
+        if (!file) {
+            file.close();
+            *message = "Failed to write the temporary save file";
+            removeTemporaryFile();
+            return;
+        }
+        file.close();
+        if (!file) {
+            *message = "Failed to close the temporary save file";
+            removeTemporaryFile();
+            return;
+        }
+
+        std::error_code renameError;
+        fs::rename(temporaryFile, target, renameError);
+        if (renameError) {
+            *message = "Failed to replace the save file: " + renameError.message();
+            removeTemporaryFile();
+            return;
+        }
+        *message = "File saved";
+        removeTemporaryFile();
+    } catch (const std::exception& error) {
+        *message = std::string("Failed to save file: ") + error.what();
+        removeTemporaryFile();
+    }
 }

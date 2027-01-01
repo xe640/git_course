@@ -12,6 +12,8 @@ public:
     static void addElement(world_element element);
     static void removeElement(int id);
     static const world_node& getWorldTree();
+    static save_state* getSaveState();
+    static void loadFromSaveState(save_state* toLoad);
 };
 
 #endif

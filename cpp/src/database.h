@@ -5,9 +5,13 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <filesystem>
+#include <fstream>
 
 #include <mysql.h>
 #include "scene_types.h"
+
+namespace fs = std::filesystem;
 
 using mysql_close_function = void (STDCALL *)(MYSQL*);
 using mysql_connection = std::unique_ptr<MYSQL, mysql_close_function>;
@@ -49,6 +53,12 @@ public:
         std::vector<uint8_t>& serialized,
         unsigned long& length);
     static void preparedStatementExample(const std::string& firstName);
+};
+
+class FileSerializer {
+public:
+    static save_state* loadFile(fs::path fileToLoad, std::string* message);
+    static void writeFile(fs::path fileToSave, save_state* data, std::string* message);
 };
 
 #endif
