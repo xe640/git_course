@@ -25,6 +25,7 @@ bool GUIRender::last_rot_snap_press = false;
 bool GUIRender::explorer_is_open = false;
 std::vector<file> GUIRender::file_display_list;
 int GUIRender::selected_file;
+int GUIRender::selected_record;
 file GUIRender::current_file = {"", fs::path(), ""};
 std::string GUIRender::file_err_msg = "";
 
@@ -354,7 +355,7 @@ void GUIRender::open_explorer(bool* isOpen){
 
         if (ImGui::InputText("Filepath", &current_file.path_string) || ImGui::IsItemClicked()){
             ImGui::OpenPopup("filelist");
-            
+            selected_record = -1;
             current_file.path = fs::path(current_file.path_string);
             if (fs::exists(current_file.path)){
                 refresh_file_list(current_file.path);

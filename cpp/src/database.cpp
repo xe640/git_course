@@ -467,16 +467,25 @@ void Database::printStatementError(MYSQL_STMT* statement, const std::string& ope
               << std::endl;
 }
 
-std::vector<save_record> Database::getSaves() {
-    std::vector<save_record> saves;
+std::vector<std::string> Database::getSavesNameList(std::string* message) {
+    std::vector<std::string> saves;
+    if (message) {
+        message->clear();
+    }
     if (!isAvailable()) {
         std::cout << "Cannot retrieve saves: database connection is unavailable."
                   << std::endl;
+        if (message) {
+            *message = "Database is unavailable";
+        }
         return saves;
     }
 
-    mysql_statement statement = prepareStatement("SELECT name, data FROM saves");
+    mysql_statement statement = prepareStatement("SELECT name FROM saves");
     if (!statement || !executeStatement(statement.get())) {
+        if (message) {
+            *message = "Could not retrieve save names";
+        }
         return saves;
     }
 
@@ -485,8 +494,88 @@ std::vector<save_record> Database::getSaves() {
     my_bool nameIsNull = 0;
     my_bool nameTruncated = 0;
     MYSQL_BIND nameResult = initStringBind(
-        nameBuffer, nameLength, 128, &nameIsNull, &nameTruncated);
+        nameBuffer, nameLength, 256, &nameIsNull, &nameTruncated);
 
+    if (mariadb_stmt_bind_result(statement.get(), &nameResult) != 0) {
+        printStatementError(statement.get(), "Error binding save results");
+        if (message) {
+            *message = "Could not read save names";
+        }
+        return saves;
+    }
+
+    for (;;) {
+        nameIsNull = 0;
+        nameTruncated = 0;
+        
+        const int fetchStatus = mariadb_stmt_fetch(statement.get());
+        if (fetchStatus == MYSQL_NO_DATA) {
+            break;
+        }
+        if (fetchStatus != 0 && fetchStatus != MYSQL_DATA_TRUNCATED) {
+            printStatementError(statement.get(), "Error retrieving saves");
+            if (message) {
+                *message = "An error occurred while retrieving save names";
+            }
+            return saves;
+        }
+        if (nameIsNull) {
+            std::cout << "Skipping save row with a NULL name column."
+                      << std::endl;
+            if (message) {
+                *message = "Some invalid save names were skipped";
+            }
+            continue;
+        }
+        if (nameTruncated || nameLength > nameBuffer.size()) {
+            std::cout << "Skipping save row with a name longer than 256 bytes."
+                      << std::endl;
+            if (message) {
+                *message = "Some save names exceeded the supported length";
+            }
+            continue;
+        }
+        
+        saves.push_back(std::string(nameBuffer.data(), nameLength));
+    }
+    if (message && message->empty()) {
+        *message = saves.empty() ? "No saves found" : "Save names loaded";
+    }
+    return saves;
+}
+
+save_record* Database::getSaveByName(
+    const std::string& name,
+    std::string* message) {
+    if (!isAvailable()) {
+        std::cout << "Cannot retrieve save: database connection is unavailable."
+                  << std::endl;
+        if (message) {
+            *message = "Database is unavailable";
+        }
+        return nullptr;
+    }
+
+    mysql_statement statement =
+        prepareStatement("SELECT name, data FROM saves WHERE name =?");
+
+    unsigned long parameterLength = 0;
+    std::string boundName = name;
+    auto nameBind = initStringBind(boundName, parameterLength);
+
+    if (!statement || !executeStatement(statement.get(), &nameBind)) {
+        if (message) {
+            *message = "Could not retrieve the requested save";
+        }
+        return nullptr;
+    }
+
+    std::string nameBuffer;
+    unsigned long nameLength = 0;
+    my_bool nameIsNull = 0;
+    my_bool nameTruncated = 0;
+    MYSQL_BIND nameResult = initStringBind(
+        nameBuffer, nameLength, 256, &nameIsNull, &nameTruncated);
     std::vector<uint8_t> blobPreview(1);
     unsigned long blobLength = 0;
     my_bool blobIsNull = 0;
@@ -497,75 +586,172 @@ std::vector<save_record> Database::getSaves() {
 
     if (mariadb_stmt_bind_result(statement.get(), results) != 0) {
         printStatementError(statement.get(), "Error binding save results");
-        return saves;
+        if (message) {
+            *message = "Could not read the requested save";
+        }
+        return nullptr;
     }
 
     constexpr std::size_t maxSerializedSize =
         world_node_blob::HEADER_SIZE +
         static_cast<std::size_t>(TREE_NODE_COUNT) * world_node_blob::ELEMENT_SIZE;
-    for (;;) {
-        nameIsNull = 0;
-        nameTruncated = 0;
-        blobIsNull = 0;
-        blobTruncated = 0;
-        const int fetchStatus = mariadb_stmt_fetch(statement.get());
-        if (fetchStatus == MYSQL_NO_DATA) {
-            break;
+    
+    blobIsNull = 0;
+    blobTruncated = 0;
+    const int fetchStatus = mariadb_stmt_fetch(statement.get());
+    if (fetchStatus == MYSQL_NO_DATA) {
+        if (message) {
+            *message = "Save not found";
         }
-        if (fetchStatus != 0 && fetchStatus != MYSQL_DATA_TRUNCATED) {
-            printStatementError(statement.get(), "Error retrieving saves");
-            return saves;
-        }
-        if (nameIsNull || blobIsNull) {
-            std::cout << "Skipping save row with a NULL name or data column."
-                      << std::endl;
-            continue;
-        }
-        if (nameTruncated || nameLength > nameBuffer.size()) {
-            std::cout << "Skipping save row with a name longer than 128 bytes."
-                      << std::endl;
-            continue;
-        }
-        if (blobLength > maxSerializedSize) {
-            std::cout << "Skipping save row with a BLOB larger than the world-node format allows."
-                      << std::endl;
-            continue;
-        }
+        return nullptr;
+    }
 
-        std::vector<uint8_t> serialized(blobLength);
-        if (blobLength != 0) {
-            unsigned long fetchedBlobLength = 0;
-            MYSQL_BIND fullBlobResult = initBlobBind(serialized, fetchedBlobLength);
-            if (mariadb_stmt_fetch_column(
-                    statement.get(), &fullBlobResult, 1, 0) != 0) {
-                printStatementError(statement.get(), "Error retrieving save BLOB");
-                return saves;
-            }
-            if (fetchedBlobLength != blobLength) {
-                std::cout << "Skipping save row with an inconsistent BLOB length."
-                          << std::endl;
-                continue;
-            }
+    if (fetchStatus != 0 && fetchStatus != MYSQL_DATA_TRUNCATED) {
+        printStatementError(statement.get(), "Error retrieving saves");
+        if (message) {
+            *message = "An error occurred while retrieving the save";
         }
+        return nullptr;
+    }
 
-        try {
-            save_record record;
-            record.name.assign(nameBuffer.data(), nameLength);
-            record.worldState = save_state::deserialize(serialized);
-            saves.push_back(std::move(record));
-        } catch (const std::exception& error) {
-            std::cout << "Skipping invalid save row: " << error.what() << std::endl;
+    if (nameIsNull || blobIsNull) {
+        std::cout << "Cannot load save with a NULL name or data column." << std::endl;
+        if (message) {
+            *message = "The save has missing data";
+        }
+        return nullptr;
+    }
+
+    if (nameTruncated || nameLength > nameBuffer.size()) {
+        std::cout << "Cannot load save with a name longer than 256 bytes." << std::endl;
+        if (message) {
+            *message = "The save name exceeds the supported length";
+        }
+        return nullptr;
+    }
+
+    if (blobLength > maxSerializedSize) {
+        std::cout << "Skipping save row with a BLOB larger than the world-node format allows."
+                    << std::endl;
+        if (message) {
+            *message = "Save data exceeds the supported size";
+        }
+        return nullptr;
+    }
+
+    std::vector<uint8_t> serialized(blobLength);
+    if (blobLength != 0) {
+        unsigned long fetchedBlobLength = 0;
+        MYSQL_BIND fullBlobResult = initBlobBind(serialized, fetchedBlobLength);
+        if (mariadb_stmt_fetch_column(
+                statement.get(), &fullBlobResult, 1, 0) != 0) {
+            printStatementError(statement.get(), "Error retrieving save BLOB");
+            if (message) {
+                *message = "Could not read the save data";
+            }
+            return nullptr;
+        }
+        if (fetchedBlobLength != blobLength) {
+            std::cout << "Skipping save row with an inconsistent BLOB length."
+                        << std::endl;
+            if (message) {
+                *message = "Save data was incomplete";
+            }
+            return nullptr;
         }
     }
-    return saves;
+
+    try {
+        save_record record;
+        record.name.assign(nameBuffer.data(), nameLength);
+        record.worldState = save_state::deserialize(serialized);
+        if (message) {
+            *message = "Save loaded";
+        }
+        return new save_record(std::move(record));
+    } catch (const std::exception& error) {
+        std::cout << "Skipping invalid save row: " << error.what() << std::endl;
+        if (message) {
+            *message = "Save data is invalid";
+        }
+        return nullptr;
+    }
+}
+
+void Database::saveToDB(
+    std::string name,
+    save_state* data,
+    std::string* message) {
+    std::unique_ptr<save_state> ownedData(data);
+    if (message) {
+        message->clear();
+    }
+
+    const auto fail = [message](const std::string& userMessage) {
+        if (message) {
+            *message = userMessage;
+        }
+        std::cout << "Could not save database record: " << userMessage << std::endl;
+    };
+
+    if (!isAvailable()) {
+        fail("Database is unavailable");
+        return;
+    }
+    if (!ownedData || name.empty()) {
+        fail("Save name and data are required");
+        return;
+    }
+    if (name.size() > 128) {
+        fail("Save name must not exceed 128 characters");
+        return;
+    }
+
+    try {
+        mysql_statement statement = prepareStatement(
+            "INSERT INTO saves (name, data) VALUES (?, ?) "
+            "ON DUPLICATE KEY UPDATE data = VALUES(data)");
+        if (!statement) {
+            fail("Could not prepare the save statement");
+            return;
+        }
+
+        unsigned long nameLength = 0;
+        MYSQL_BIND parameters[2]{};
+        parameters[0] = initStringBind(name, nameLength);
+
+        std::vector<uint8_t> serialized;
+        unsigned long dataLength = 0;
+        parameters[1] = initSaveStateBind(*ownedData, serialized, dataLength);
+
+        if (!executeStatement(statement.get(), parameters)) {
+            fail("Could not write save data to the database");
+            return;
+        }
+
+        if (message) {
+            *message = "Save stored";
+        }
+    } catch (const std::exception& error) {
+        std::cout << "Could not save database record: " << error.what() << std::endl;
+        if (message) {
+            *message = "Failed to serialize or store save data";
+        }
+    }
 }
 
 save_state* FileSerializer::loadFile(fs::path fileToLoad, std::string* message){
-    if (fs::exists(fileToLoad) && fileToLoad.extension().string() == ".ws"){
+    if (message == nullptr) {
+        return nullptr;
+    }
+    try {
+        if (!fs::exists(fileToLoad) || fileToLoad.extension() != ".ws") {
+            throw std::runtime_error("File does not exist or is not a .ws save file");
+        }
+
         std::ifstream file(fileToLoad, std::ifstream::binary | std::ios::in);
         if (!file.is_open()) {
-            *message = "Failed reading file";
-            return nullptr;
+            throw std::runtime_error("Failed reading file");
         }
 
         constexpr std::size_t maxSerializedSize =
@@ -574,14 +760,12 @@ save_state* FileSerializer::loadFile(fs::path fileToLoad, std::string* message){
         file.seekg(0, std::ios::end);
         const std::streampos endPosition = file.tellg();
         if (endPosition == std::streampos(-1)) {
-            *message = "Failed to determine file size";
-            return nullptr;
+            throw std::runtime_error("Failed to determine file size");
         }
 
         const std::streamoff fileSize = endPosition;
         if (fileSize < 0 || static_cast<unsigned long long>(fileSize) > maxSerializedSize) {
-            *message = "Save file has an invalid size";
-            return nullptr;
+            throw std::runtime_error("Save file has an invalid size");
         }
 
         std::vector<uint8_t> binary(static_cast<std::size_t>(fileSize));
@@ -591,21 +775,15 @@ save_state* FileSerializer::loadFile(fs::path fileToLoad, std::string* message){
                 reinterpret_cast<char*>(binary.data()),
                 static_cast<std::streamsize>(binary.size()));
             if (!file || file.gcount() != static_cast<std::streamsize>(binary.size())) {
-                *message = "Failed reading file";
-                return nullptr;
+                throw std::runtime_error("Failed reading file");
             }
         }
 
-        try {
-            save_state loaded = save_state::deserialize(binary);
-            *message = "File loaded";
-            return new save_state(std::move(loaded));
-        } catch (const std::exception& error) {
-            *message = error.what();
-            return nullptr;
-        }
-    } else {
-        *message = "File does not exist or is not a .ws save file";
+        save_state loaded = save_state::deserialize(binary);
+        *message = "File loaded";
+        return new save_state(std::move(loaded));
+    } catch (const std::exception& error) {
+        *message = error.what();
         return nullptr;
     }
 }
@@ -615,6 +793,7 @@ void FileSerializer::writeFile(fs::path fileToSave, save_state* data, std::strin
     if (message == nullptr) {
         return;
     }
+    message->clear();
     if (!ownedData || !fileToSave.has_filename()) {
         *message = "No file name given or invalid path";
         return;
@@ -632,31 +811,26 @@ void FileSerializer::writeFile(fs::path fileToSave, save_state* data, std::strin
     };
     try {
         if (fs::is_directory(fileToSave)) {
-            *message = "No file name given or invalid path";
-            return;
+            throw std::runtime_error("No file name given or invalid path");
         }
 
         fileToSave.replace_extension(".ws");
         const fs::path target = fs::absolute(fileToSave);
         const fs::path parent = target.parent_path();
         if (!fs::exists(parent) || !fs::is_directory(parent)) {
-            *message = "Save directory does not exist";
-            return;
+            throw std::runtime_error("Save directory does not exist");
         }
 
         const std::vector<uint8_t> serialized = ownedData->serialize();
         if (serialized.empty()) {
-            *message = "Serialization produced an empty save";
-            return;
+            throw std::runtime_error("Serialization produced an empty save");
         }
 
         temporaryFile = fs::path(target).replace_extension(".wst");
 
         std::ofstream file(temporaryFile, std::ios::binary | std::ios::out | std::ios::trunc);
         if (!file.is_open()) {
-            *message = "Failed to open the temporary save file";
-            removeTemporaryFile();
-            return;
+            throw std::runtime_error("Failed to open the temporary save file");
         }
 
         file.write(
@@ -665,22 +839,18 @@ void FileSerializer::writeFile(fs::path fileToSave, save_state* data, std::strin
         file.flush();
         if (!file) {
             file.close();
-            *message = "Failed to write the temporary save file";
-            removeTemporaryFile();
-            return;
+            throw std::runtime_error("Failed to write the temporary save file");
         }
         file.close();
         if (!file) {
-            *message = "Failed to close the temporary save file";
-            removeTemporaryFile();
+            throw std::runtime_error("Failed to close the temporary save file");
         }
 
         std::error_code renameError;
         fs::rename(temporaryFile, target, renameError);
         if (renameError) {
-            *message = "Failed to replace the save file: " + renameError.message();
-            removeTemporaryFile();
-            return;
+            throw std::runtime_error(
+                "Failed to replace the save file: " + renameError.message());
         }
         *message = "File saved";
         removeTemporaryFile();

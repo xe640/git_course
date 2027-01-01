@@ -70,9 +70,12 @@ private:
     static bool explorer_is_open;
     static void open_explorer(bool* isOpen);
     static std::vector<file> file_display_list;
+    static std::vector<std::string> record_name_list;
     static file current_file;
     static void refresh_file_list(fs::path directory);
+    static void refresh_record_list();
     static int selected_file;
+    static int selected_record;
     static std::string file_err_msg;
 public:
     static gui_data data;

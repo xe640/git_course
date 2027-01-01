@@ -31,7 +31,14 @@ private:
 public:
     static void initConnection();
     static bool isAvailable();
-    static std::vector<save_record> getSaves();
+    static std::vector<std::string> getSavesNameList(std::string* message = nullptr);
+    static save_record* getSaveByName(
+        const std::string& name,
+        std::string* message = nullptr);
+    static void saveToDB(
+        std::string name,
+        save_state* data,
+        std::string* message = nullptr);
     static mysql_statement prepareStatement(const std::string& query);
     static bool executeStatement(MYSQL_STMT* statement, MYSQL_BIND* parameters = nullptr);
     static void printStatementError(MYSQL_STMT* statement, const std::string& operation);
